@@ -11,7 +11,8 @@ They are used to:
   * pull them through `docker compose` (a temporary DOCKER_CONFIG is written
     for the command and removed afterwards).
 
-Passwords are never returned by the API and never logged.
+Passwords are encrypted in the file (see app.core.secrets), and are never
+returned by the API or logged.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Iterator, Optional
+
+from app.core.secrets import SecretDecryptError, get_secret_box, is_encrypted
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +78,8 @@ class RegistryCredentialStore:
 
     def __init__(self, path: Path):
         self._path = Path(path)
+        # Passwords / tokens are encrypted in the file.
+        self._box = get_secret_box(self._path.parent)
         self._lock = threading.Lock()
         self._creds: dict[str, dict[str, str]] = {}
         self._listeners: list = []
@@ -101,17 +106,31 @@ class RegistryCredentialStore:
             data = {}
 
         creds: dict[str, dict[str, str]] = {}
+        plaintext = False
         for host, entry in data.items():
             if not isinstance(entry, dict):
                 continue
             user, pw = entry.get("username"), entry.get("password")
             h = normalize_host(str(host))
             if isinstance(user, str) and isinstance(pw, str) and user and pw and _HOST_RE.match(h):
+                if not is_encrypted(pw):
+                    plaintext = True   # saved before encryption existed
+                try:
+                    pw = self._box.decrypt(pw)
+                except SecretDecryptError as exc:
+                    logger.warning("Ignoring saved credentials for %s: the password %s", h, exc)
+                    continue
                 creds[h] = {"username": user, "password": pw}
             else:
                 logger.warning("Ignoring invalid registry credentials for %s in %s", host, self._path)
         with self._lock:
             self._creds = creds
+            if plaintext and creds:
+                try:
+                    self._write(creds)
+                    logger.info("Encrypted the registry passwords stored in %s.", self._path)
+                except Exception as exc:
+                    logger.warning("Could not re-save %s encrypted: %s", self._path, exc)
         if creds:
             logger.info("Loaded registry credentials for %s.", ", ".join(sorted(creds)))
 
@@ -119,10 +138,14 @@ class RegistryCredentialStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".registries-", suffix=".json", dir=self._path.parent)
         try:
+            stored = {
+                h: {"username": c["username"], "password": self._box.encrypt(c["password"])}
+                for h, c in creds.items()
+            }
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(creds, fh, indent=2, sort_keys=True)
+                json.dump(stored, fh, indent=2, sort_keys=True)
             try:
-                os.chmod(tmp, 0o600)   # holds registry passwords / tokens
+                os.chmod(tmp, 0o600)   # holds (encrypted) registry passwords / tokens
             except OSError:
                 pass
             os.replace(tmp, self._path)

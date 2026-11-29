@@ -352,6 +352,26 @@ for scans, single-container updates and `docker compose` pulls.
 Credentials are stored in `COMPOSE_DIR/registries.json` (owner-only permissions)
 and are never returned by the API. Use read-only tokens.
 
+### Encrypted secrets
+
+Secrets saved from the UI - registry passwords/tokens, the SMTP password and the
+API key - are encrypted in `registries.json` / `settings.json` (Fernet:
+AES-128 + HMAC-SHA256). Files saved by older versions are encrypted
+automatically the next time DockRadar starts.
+
+The key is read from `DOCKRADAR_SECRET_KEY` if set, otherwise from
+`COMPOSE_DIR/secret.key`, which is created on first use (owner-only
+permissions).
+
+- With the default `secret.key`, the JSON files are safe to copy, share or back
+  up on their own, but anyone who can read the whole data folder can still
+  decrypt them. Set `DOCKRADAR_SECRET_KEY` (in `.env` or your service manager,
+  not in the data folder) to keep the key apart from the data.
+- **Keep the key.** If `secret.key` is deleted or `DOCKRADAR_SECRET_KEY`
+  changes, saved secrets can't be decrypted. DockRadar logs a warning, treats
+  them as not set, and you need to enter them again. Include `secret.key` in
+  backups of the data folder.
+
 ## Update Limitations
 
 The direct (non-compose) update flow recreates containers from a captured subset of their configuration. Preserved: ports, bind mounts, environment variables, restart policy, network mode, labels, command/entrypoint, hostname, user, working dir.
