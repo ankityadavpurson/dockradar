@@ -9,6 +9,11 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [13.23.0] - 2026-11-29
+
+### Added
+- support private registry images with saved credentials and single-image scans
+
 ## [13.22.2] - 2026-11-25
 
 ### Changed
@@ -324,7 +329,8 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.2...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.23.0...HEAD
+[13.23.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.2...v13.23.0
 [13.22.2]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.1...v13.22.2
 [13.22.1]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.0...v13.22.1
 [13.22.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.21.2...v13.22.0
