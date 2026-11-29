@@ -3,7 +3,8 @@ DockRadar - Settings editable from the UI
 
 Values saved from the Settings page are stored as JSON in COMPOSE_DIR/settings.json
 (the data folder, which is a mounted volume in Docker and a data directory in
-native installs, so it survives upgrades and container re-creation).
+native installs, so it survives upgrades and container re-creation). Secret settings (SMTP
+password, API key) are encrypted in the file - see app.core.secrets.
 
 Precedence for every editable setting:
     saved in the UI  >  environment / env file  >  built-in default
@@ -26,6 +27,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
+
+from app.core.secrets import SecretDecryptError, get_secret_box, is_encrypted
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +183,8 @@ class SettingsStore:
         # classmethod and reads class attributes.
         self._cfg_cls = cfg if isinstance(cfg, type) else type(cfg)
         self._path = Path(path)
+        # Secrets (SMTP password, API key) are encrypted in the file.
+        self._box = get_secret_box(self._path.parent)
         self._lock = threading.Lock()
         self._overrides: dict[str, Any] = {}
         # What the env file / environment (or the built-in default) gives,
@@ -219,11 +224,20 @@ class SettingsStore:
             data = {}
 
         overrides: dict[str, Any] = {}
+        plaintext_secrets = False
         for key, value in data.items():
             s = BY_KEY.get(key)
             if not s or not s.editable:
                 logger.warning("Ignoring unknown or read-only setting %s in %s", key, self._path)
                 continue
+            if s.kind == "secret" and isinstance(value, str):
+                if value and not is_encrypted(value):
+                    plaintext_secrets = True   # saved before encryption existed
+                try:
+                    value = self._box.decrypt(value)
+                except SecretDecryptError as exc:
+                    logger.warning("Ignoring saved %s: %s", key, exc)
+                    continue
             try:
                 overrides[key] = _coerce(s, value)
             except ValueError as exc:
@@ -231,6 +245,12 @@ class SettingsStore:
         with self._lock:
             self._overrides = overrides
             self._apply()
+            if plaintext_secrets:
+                try:
+                    self._write()
+                    logger.info("Encrypted the secrets stored in %s.", self._path)
+                except Exception as exc:
+                    logger.warning("Could not re-save %s with encrypted secrets: %s", self._path, exc)
         if overrides:
             logger.info("Applied %d setting(s) saved from the UI (%s).",
                         len(overrides), ", ".join(sorted(overrides)))
@@ -273,10 +293,14 @@ class SettingsStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".json", dir=self._path.parent)
         try:
+            stored = {
+                k: (self._box.encrypt(v) if BY_KEY[k].kind == "secret" and isinstance(v, str) else v)
+                for k, v in self._overrides.items()
+            }
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(self._overrides, fh, indent=2, sort_keys=True)
+                json.dump(stored, fh, indent=2, sort_keys=True)
             try:
-                os.chmod(tmp, 0o600)   # holds the SMTP password / API key
+                os.chmod(tmp, 0o600)   # holds the (encrypted) SMTP password / API key
             except OSError:
                 pass
             os.replace(tmp, self._path)
