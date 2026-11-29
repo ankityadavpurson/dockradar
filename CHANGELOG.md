@@ -9,6 +9,14 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [13.24.0] - 2026-11-29
+
+### Added
+- encrypt stored secrets (registry tokens, SMTP password, API key)
+
+### Changed
+- add secret scan workflow (gitleaks + forbidden files check)
+
 ## [13.23.0] - 2026-11-29
 
 ### Added
@@ -329,7 +337,8 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.23.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.24.0...HEAD
+[13.24.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.23.0...v13.24.0
 [13.23.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.2...v13.23.0
 [13.22.2]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.1...v13.22.2
 [13.22.1]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.0...v13.22.1
