@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import Alert from 'xedonium/Alert'
 import ArrowLeftIcon from 'xedonium/icons/ArrowLeft'
 import Button from 'xedonium/Button'
@@ -21,6 +21,7 @@ import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
 import radarLoader from '../../assets/radar-loader.svg'
 import { setApiKey, settingsApi } from '../api/client'
+import RegistriesCard from './RegistriesCard'
 
 const GROUPS = [
   { id: 'scanning', title: 'Scanning',
@@ -52,7 +53,7 @@ function randomKey() {
  * priority over the env file. Everything except the Server group applies
  * immediately on the backend - no restart.
  */
-export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onDirtyChange }) {
+export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onDirtyChange, registryPrefill, onCredentialsSaved }) {
   const [data, setData]       = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [drafts, setDrafts]   = useState({})        // key → new value (secret: string, or null = remove)
@@ -215,8 +216,10 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
         if (!items?.length) return null
         const readOnly = group.id === 'server'
         return (
+          <Fragment key={group.id}>
+          {/* Registries sit with the editable groups, above the read-only Server one. */}
+          {readOnly && <RegistriesCard prefill={registryPrefill} notify={notify} onSaved={onCredentialsSaved} />}
           <Card
-            key={group.id}
             title={<span className='font-bold text-lg'>{group.title}</span>}
             headingLevel={2}
             padded={false}
@@ -252,6 +255,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
                 ))}
             </div>
           </Card>
+          </Fragment>
         )
       })}
 

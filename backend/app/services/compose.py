@@ -636,6 +636,14 @@ class ComposeService:
             timeout = config.COMPOSE_TIMEOUT
         cmd = compose_bin + compose_flags + args
         logger.debug("Running: %s", " ".join(cmd))
+        # Saved registry credentials are handed to compose through a temporary
+        # DOCKER_CONFIG (removed when the command ends) so private images pull.
+        from app.core.registry_auth import get_credential_store
+        with get_credential_store().docker_config_env() as env:
+            return ComposeService._run_streaming(cmd, env, line_cb, timeout)
+
+    @staticmethod
+    def _run_streaming(cmd: list[str], env: Optional[dict], line_cb, timeout: int) -> tuple[bool, str]:
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -643,6 +651,7 @@ class ComposeService:
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
+                env=env,
             )
         except Exception as exc:
             return False, str(exc)

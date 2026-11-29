@@ -199,8 +199,14 @@ class DockerService:
         try:
             logger.info("Pulling image %s:%s ...", repository, tag)
 
-            # Pull the new image - this always fetches from the registry
-            new_image = self.client.images.pull(repository, tag=tag)
+            # Pull the new image - this always fetches from the registry.
+            # Saved credentials (Settings → Registries) sign in to private ones.
+            from app.core.registry_auth import get_credential_store
+            auth_config = get_credential_store().sdk_auth_config(repository)
+            if auth_config:
+                new_image = self.client.images.pull(repository, tag=tag, auth_config=auth_config)
+            else:
+                new_image = self.client.images.pull(repository, tag=tag)
             logger.info("Successfully pulled %s:%s (id: %s)", repository, tag, new_image.short_id)
 
             return True

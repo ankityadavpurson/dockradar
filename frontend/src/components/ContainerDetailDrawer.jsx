@@ -16,12 +16,15 @@ import InfoIcon from 'xedonium/icons/Info'
 import KeyRoundIcon from 'xedonium/icons/KeyRound'
 import LinkIcon from 'xedonium/icons/Link'
 import Loader from 'xedonium/Loader'
+import LockIcon from 'xedonium/icons/Lock'
 import NetworkIcon from 'xedonium/icons/Network'
+import RefreshCwIcon from 'xedonium/icons/RefreshCw'
 import TagsIcon from 'xedonium/icons/Tags'
 import TerminalIcon from 'xedonium/icons/Terminal'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
-import { api } from '../api/client'
+import { api, registriesApi, registryHostOf } from '../api/client'
+import { isAuthError } from './ErrorDetailDialog'
 
 const ICON = { className: 'h-4 w-4 shrink-0 text-app-soft' }
 
@@ -57,10 +60,23 @@ const shortDigest = d => (d ? d.replace('sha256:', '').slice(0, 12) : null)
 
 export default function ContainerDetailDrawer({
   name, onClose, container, association, composeCli, isBusy,
-  onDirectUpdate, onComposeUpdate, onLinkCompose, onEditCompose,
+  onDirectUpdate, onComposeUpdate, onLinkCompose, onEditCompose, onAddCredentials,
+  onScan, isScanning = false,
 }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
+  const [registries, setRegistries] = useState(null)   // saved registry credentials (no passwords)
+
+  // Registry sign-in: which registry the image comes from, and whether
+  // DockRadar has credentials for it.
+  const repository = container?.repository || data?.image?.split('@')[0].replace(/:[^/:]+$/, '') || ''
+  const registryHost = registryHostOf(repository)
+  const savedCreds = registries?.find(r => r.host === registryHost)
+  const needsAuth = container?.update_status === 'error' && isAuthError(container?.error_message)
+
+  useEffect(() => {
+    registriesApi.list().then(r => setRegistries(r.registries)).catch(() => setRegistries([]))
+  }, [name])
 
   // Action availability - driven by the list container (label compose +
   // update_status) and the stored association, not the details fetch.
@@ -94,7 +110,7 @@ export default function ContainerDetailDrawer({
   const [openKeys, setOpenKeys] = useState([])
   useEffect(() => {
     if (!data) return
-    setOpenKeys([ports.length > 0 && 'ports', mounts.length > 0 && 'mounts'].filter(Boolean))
+    setOpenKeys([needsAuth && 'registry', ports.length > 0 && 'ports', mounts.length > 0 && 'mounts'].filter(Boolean))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data])
 
@@ -196,6 +212,35 @@ export default function ContainerDetailDrawer({
         <KV k="id" v={data.short_id} />
       </>),
     }),
+    section('registry', <LockIcon {...ICON} className={`h-4 w-4 shrink-0 ${needsAuth ? 'text-red-500' : 'text-app-soft'}`} />, 'Registry', {
+      preview: needsAuth ? `${registryHost} · sign-in needed`
+        : savedCreds ? `${registryHost} · signed in` : registryHost,
+      content: (<>
+        <KV k="registry" v={registryHost} />
+        <KV k="sign-in" v={registries === null ? '…'
+          : savedCreds ? `credentials saved for ${savedCreds.username}` : 'no credentials saved'} />
+        {needsAuth && (
+          <Alert tone="danger" className="mt-1">
+            <span className="break-words">{container.error_message}</span>
+          </Alert>
+        )}
+        <HelperText className="leading-relaxed">
+          {savedCreds
+            ? 'These credentials are used to check and pull this image.'
+            : 'Private images need a username and access token for this registry to be checked and updated.'}
+        </HelperText>
+        {onAddCredentials && repository && (
+          <div className="mt-1">
+            <Button variant={needsAuth ? 'default' : 'secondary'}
+              onClick={() => onAddCredentials(registryHost, repository)}
+              tooltip={`Open Settings → Registries for ${registryHost}`}>
+              <LockIcon className="h-3.5 w-3.5 shrink-0" />
+              {savedCreds ? `Edit credentials for ${registryHost}` : `Add credentials for ${registryHost}`}
+            </Button>
+          </div>
+        )}
+      </>),
+    }),
     section('labels', <TagsIcon {...ICON} />, 'Labels', {
       count: labels.length, preview: labelPreview || 'none',
       content: labels.length === 0
@@ -246,8 +291,25 @@ export default function ContainerDetailDrawer({
         {/* Body */}
         <Stack gap={2} className="flex-1 overflow-y-auto px-6 pb-6">
           {/* Actions - update (direct / compose) and compose file link/edit */}
-          {container && (onDirectUpdate || onLinkCompose) && (
+          {container && (onDirectUpdate || onLinkCompose || onScan || (needsAuth && onAddCredentials)) && (
             <Stack gap={2} className="mb-1 shrink-0 sm:flex-row sm:flex-wrap sm:items-center [&>*]:w-full sm:[&>*]:w-auto">
+              {onScan && (
+                <Button variant="secondary" className="w-full sm:w-auto"
+                  disabled={isBusy || isScanning}
+                  onClick={() => onScan(container)}
+                  tooltip="Check this image against its registry now">
+                  <RefreshCwIcon className={`h-3.5 w-3.5 shrink-0 ${isScanning ? 'animate-spin' : ''}`} />
+                  {isScanning ? 'Scanning…' : 'Scan image'}
+                </Button>
+              )}
+              {needsAuth && onAddCredentials && repository && (
+                <Button variant="secondary" className="w-full sm:w-auto"
+                  onClick={() => onAddCredentials(registryHost, repository)}
+                  tooltip="This image needs a registry sign-in to be checked">
+                  <LockIcon className="h-3.5 w-3.5 shrink-0" />
+                  Add credentials for {registryHost}
+                </Button>
+              )}
               {updateAvailable && hasCompose && onComposeUpdate && (
                 <Button variant="secondary" className="w-full sm:w-auto"
                   disabled={isBusy || composeUnavailable}

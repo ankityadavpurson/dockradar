@@ -21,6 +21,7 @@ import Header from './components/Header'
 import InfoBar from './components/InfoBar'
 import Modal from './components/Modal'
 import ProgressLog from './components/ProgressLog'
+import RemoveContainerDialog from './components/RemoveContainerDialog'
 import SettingsPage from './components/SettingsPage'
 import Toast from './components/Toast'
 import Toolbar from './components/Toolbar'
@@ -33,6 +34,7 @@ const App = () => {
   const {
     containers, scanStatus, health,
     selected, loading, initialLoading, isBusy, error, toasts, dismissToast, updatingNames,
+    scanningNames, scanOne, scanRegistry,
     triggerScan, updateOne, updateSelected, updateAll, deleteContainer, testEmail,
     toggleSelect, selectAll, clearSelection,
     associations, fetchAssociations, composeUpdateOne,
@@ -77,6 +79,9 @@ const App = () => {
   }, [])
 
   const openSettings = useCallback(() => { window.location.hash = SETTINGS_HASH }, [])
+  // Set by "Add credentials" on a scan error; opens Settings → Registries with it filled in.
+  const [registryPrefill, setRegistryPrefill] = useState(null)   // { host, image } | null
+  useEffect(() => { if (page !== 'settings') setRegistryPrefill(null) }, [page])
   const openHome = useCallback(() => { window.location.hash = '#/' }, [])
   const setSettingsDirty = useCallback((dirty) => { settingsDirtyRef.current = dirty }, [])
   const onSettingsSaved = useCallback((changed) => {
@@ -164,6 +169,8 @@ const App = () => {
             onTestEmail={testEmail}
             notify={notify}
             onDirtyChange={setSettingsDirty}
+            registryPrefill={registryPrefill}
+            onCredentialsSaved={scanRegistry}
           />
         </Container>
       ) : (
@@ -232,6 +239,8 @@ const App = () => {
             scanning={!!scanStatus?.scanning}
             updating={!!scanStatus?.updating}
             updatingNames={updatingNames}
+            scanningNames={scanningNames}
+            onScan={c => scanOne(c.name)}
             composeCli={health?.compose_cli}
             onToggleSelect={toggleSelect}
             onConfirmUpdate={c => setConfirmUpdate(c)}
@@ -297,13 +306,13 @@ Not preserved: named volumes attached via --mount, extra networks, and advanced 
       />
 
       {/* Delete single */}
-      <ConfirmDialog
-        open={!!confirmDelete}
-        title={`Remove ${confirmDelete?.name}?`}
-        message="This will stop and permanently remove the container. This action cannot be undone."
-        confirmLabel="Remove"
-        danger
-        onConfirm={() => { deleteContainer(confirmDelete.name); setConfirmDelete(null) }}
+      <RemoveContainerDialog
+        container={confirmDelete}
+        containers={containers}
+        onConfirm={(c, credentialsHost) => {
+          deleteContainer(c.name, { removeCredentialsFor: credentialsHost })
+          setConfirmDelete(null)
+        }}
         onCancel={() => setConfirmDelete(null)}
       />
 
@@ -341,6 +350,11 @@ Not preserved: named volumes attached via --mount, extra networks, and advanced 
         <ErrorDetailDialog
           container={errorDetail}
           onClose={() => setErrorDetail(null)}
+          onAddCredentials={(host, image) => {
+            setErrorDetail(null)
+            setRegistryPrefill({ host, image })
+            openSettings()
+          }}
         />
       )}
 
@@ -355,6 +369,13 @@ Not preserved: named volumes attached via --mount, extra networks, and advanced 
           onClose={() => setDetailName(null)}
           onDirectUpdate={c => { setDetailName(null); setConfirmUpdate(c) }}
           onComposeUpdate={c => { setDetailName(null); setConfirmCompose(c) }}
+          onScan={c => scanOne(c.name)}
+          isScanning={scanningNames.has(detailName)}
+          onAddCredentials={(host, image) => {
+            setDetailName(null)
+            setRegistryPrefill({ host, image })
+            openSettings()
+          }}
           onLinkCompose={() => { setLinkContainer(detailContainer); setDetailName(null) }}
           onEditCompose={() => {
             if (detailAssoc) setEditFile({ file_id: detailAssoc.file_id, filename: detailAssoc.filename })
