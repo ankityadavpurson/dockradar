@@ -11,6 +11,7 @@ GET     /api/containers/{name}/compose-diff    Preview compose file changes befo
 POST    /api/containers/{name}/compose-update  Update a container via docker compose
 POST    /api/scan                              Trigger a full scan (async background task)
 GET     /api/scan/status                       Get current scan/update status + progress log
+POST    /api/containers/{name}/scan            Check one container against its registry now
 POST    /api/containers/{name}/update          Update a single container
 POST    /api/update/selected                   Update a list of containers by name
 POST    /api/update/all                        Update all outdated containers
@@ -18,6 +19,10 @@ DELETE  /api/containers/{name}               Stop + remove a container (no recre
 GET     /api/health                            Health check - Docker connectivity + scheduler
 GET     /api/settings                          Current settings with defaults and where each comes from
 PUT     /api/settings                          Save settings from the UI (applied without a restart)
+GET     /api/registries                        Registries with saved credentials (no passwords)
+PUT     /api/registries/{host}                 Add or change credentials for a registry
+DELETE  /api/registries/{host}                 Remove credentials for a registry
+POST    /api/registries/test                   Test credentials (optionally against an image)
 """
 
 import json
@@ -40,6 +45,7 @@ from app.services.scheduler import SchedulerService
 from app.services.compose import ComposeService
 from app.core.config import config
 from app.core.settings import SettingsValidationError, get_store as get_settings_store
+from app.core.registry_auth import RegistryCredentialError, get_credential_store, normalize_host
 from app.version import __version__
 
 logger = logging.getLogger(__name__)
@@ -59,6 +65,9 @@ update_svc    = UpdateService(docker_svc)
 compose_svc   = ComposeService()
 scheduler_svc = SchedulerService()
 email_svc     = EmailService()
+
+# New or changed registry credentials must apply to the very next scan.
+get_credential_store().on_change(registry_svc.credentials_changed)
 
 # ---------------------------------------------------------------------------
 # In-memory task state  (shared with dashboard via api_state import)
@@ -211,6 +220,17 @@ def _scheduled_scan():
     _do_scan()
 
 
+def _check_container(c: ContainerInfo):
+    """Check one container against its registry, filling in its scan fields."""
+    if c.tag.startswith("sha256:"):
+        # Digest-pinned container - there is no tag to compare against.
+        c.latest_tag, c.update_status, c.error_message = None, "unknown", None
+        return
+    c.latest_tag, c.update_status, c.error_message = registry_svc.get_latest_tag(
+        c.repository, c.tag, c.local_digest
+    )
+
+
 def _scan_work():
     logger.info("[API] Scan started.")
     api_state.progress.clear()
@@ -219,19 +239,10 @@ def _scan_work():
     containers = docker_svc.get_all_containers()
     api_state.progress.append(f"📦 Found {len(containers)} containers. Checking registries...")
 
-    def check(c: ContainerInfo):
-        if c.tag.startswith("sha256:"):
-            # Digest-pinned container - there is no tag to compare against.
-            c.latest_tag, c.update_status, c.error_message = None, "unknown", None
-            return
-        c.latest_tag, c.update_status, c.error_message = registry_svc.get_latest_tag(
-            c.repository, c.tag, c.local_digest
-        )
-
     done = 0
     if containers:
         with ThreadPoolExecutor(max_workers=min(8, len(containers))) as pool:
-            futures = {pool.submit(check, c): c for c in containers}
+            futures = {pool.submit(_check_container, c): c for c in containers}
             for fut in as_completed(futures):
                 c = futures[fut]
                 done += 1
@@ -487,6 +498,78 @@ def put_settings(body: SettingsIn):
     return {"changed": sorted(changed), **get_settings_store().view()}
 
 
+# ── /api/registries ──────────────────────────────────────────────────────────
+
+class RegistryCredentialIn(BaseModel):
+    username: str
+    # Blank keeps the saved password / token.
+    password: Optional[str] = None
+
+
+class RegistryTestIn(BaseModel):
+    host: str
+    username: Optional[str] = None
+    # Blank uses the saved password / token for the host.
+    password: Optional[str] = None
+    # Optional image to check read access to, e.g. ghcr.io/owner/app.
+    image: Optional[str] = None
+
+
+def _registries_view() -> dict:
+    return {"registries": get_credential_store().list()}
+
+
+@router.get("/registries", summary="Saved registry credentials")
+def list_registries():
+    """Registries with saved credentials (host and username - never the password)."""
+    return _registries_view()
+
+
+@router.put("/registries/{host:path}", summary="Add or change registry credentials")
+def put_registry(host: str, body: RegistryCredentialIn):
+    """Save credentials for a registry. A blank password keeps the saved one."""
+    try:
+        saved_host = get_credential_store().upsert(host, body.username, body.password)
+    except RegistryCredentialError as exc:
+        raise HTTPException(status_code=422, detail={"errors": exc.errors})
+    except OSError as exc:
+        logger.error("Could not save registry credentials: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Could not save registry credentials: {exc}")
+    # The normalized host (e.g. index.docker.io → docker.io), so the UI can
+    # rescan that registry's images.
+    return {"host": saved_host, **_registries_view()}
+
+
+@router.delete("/registries/{host:path}", summary="Remove registry credentials")
+def delete_registry(host: str):
+    try:
+        removed = get_credential_store().delete(host)
+    except OSError as exc:
+        logger.error("Could not save registry credentials: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Could not save registry credentials: {exc}")
+    if not removed:
+        raise HTTPException(status_code=404, detail=f"No credentials saved for {normalize_host(host)}")
+    return _registries_view()
+
+
+@router.post("/registries/test", summary="Test registry credentials")
+def test_registry(body: RegistryTestIn):
+    """Try to sign in with the given (or saved) credentials and, when an image
+    is given, read its tags. Nothing is saved."""
+    store = get_credential_store()
+    username, password = (body.username or "").strip(), body.password or ""
+    saved = store.get(body.host)
+    if not password and saved:
+        password = saved[1]
+        username = username or saved[0]
+    try:
+        store.validate(body.host, username, password, need_password=True)
+    except RegistryCredentialError as exc:
+        raise HTTPException(status_code=422, detail={"errors": exc.errors})
+    ok, message = registry_svc.test_credentials(body.host, username, password, body.image)
+    return {"success": ok, "message": message}
+
+
 # ── GET /api/containers ──────────────────────────────────────────────────────
 
 @router.get("/containers", response_model=list[ContainerOut], summary="List all containers")
@@ -590,6 +673,41 @@ def trigger_scan(background_tasks: BackgroundTasks):
 
     background_tasks.add_task(_do_scan)
     return {"message": "Scan started.", "poll": "/api/scan/status"}
+
+
+# ── POST /api/containers/{name}/scan ─────────────────────────────────────────
+
+@router.post("/containers/{name}/scan", response_model=ContainerOut, summary="Scan a single container")
+def scan_container(name: str):
+    """
+    Check one container against its registry right away, skipping the cached
+    result (e.g. after adding registry credentials). Blocks until done and
+    returns the container with its new status.
+    """
+    if api_state.scanning or api_state.updating:
+        raise HTTPException(status_code=409, detail="A scan or update is already in progress.")
+    if not api_state.containers:
+        _restore_scan_state()
+
+    container = next((c for c in api_state.containers if c.name == name), None)
+    if container is None:
+        live = next((c for c in docker_svc.get_all_containers() if c.name == name), None)
+        if live is None:
+            raise HTTPException(status_code=404, detail=f"Container '{name}' not found.")
+        api_state.containers.append(live)
+        container = live
+
+    registry_svc.invalidate_cache(container.repository)
+    try:
+        _check_container(container)
+    except Exception as exc:
+        container.latest_tag, container.update_status = "unknown", "error"
+        container.error_message = f"Check failed: {exc}"[:300]
+    logger.info("[API] Scanned %s: %s", name, container.update_status)
+
+    _save_scan_results()
+    _maybe_notify([c for c in api_state.containers if c.update_status == "update_available"])
+    return ContainerOut.from_info(container)
 
 
 # ── GET /api/scan/status ─────────────────────────────────────────────────────

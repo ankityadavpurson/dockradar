@@ -265,6 +265,13 @@ Core:
 - `POST /api/update/all`
 - `DELETE /api/containers/{name}`
 
+Private registries:
+
+- `GET /api/registries` - registries with saved credentials (never the password)
+- `PUT /api/registries/{host}` - add or change credentials (a blank password keeps the saved one)
+- `DELETE /api/registries/{host}`
+- `POST /api/registries/test` - check credentials, optionally against an image
+
 Compose management:
 
 - `POST /api/compose`
@@ -327,6 +334,23 @@ EMAIL_TO=where-to-notify@example.com
 ⓘ icon next to **Email** in the UI → **Send test email** to verify. Scans that
 find new updates then send a notification (deduplicated so the same update is
 announced only once).
+
+## Private images
+
+Images on private registries show **Error - Registry requires authentication**
+until DockRadar can sign in. Open **Settings → Registries** (or click **Add
+credentials** in the scan error dialog), enter the registry host, a username and
+an access token, use **Test** to check it, and save. The credentials are used
+for scans, single-container updates and `docker compose` pulls.
+
+| Registry | Username | Token |
+|---|---|---|
+| `ghcr.io` | your GitHub username | a **classic** personal access token with only `read:packages` (fine-grained tokens don't support GHCR) |
+| `docker.io` | your Docker Hub username | a Docker Hub access token with read access |
+| self-hosted (`registry:2`, Harbor, GitLab, …) | registry user | password or read-only token |
+
+Credentials are stored in `COMPOSE_DIR/registries.json` (owner-only permissions)
+and are never returned by the API. Use read-only tokens.
 
 ## Update Limitations
 

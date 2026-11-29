@@ -74,6 +74,7 @@ export const api = {
   // Scan
   triggerScan:      ()           => request('POST',   '/scan'),
   scanStatus:       ()           => request('GET',    '/scan/status'),
+  scanContainer:    (name)       => request('POST',   `/containers/${name}/scan`),
 
   // Updates
   updateOne:        (name)       => request('POST',   `/containers/${name}/update`),
@@ -85,6 +86,25 @@ export const api = {
 export const settingsApi = {
   get:  ()                    => request('GET', '/settings'),
   save: (values, reset = [])  => request('PUT', '/settings', { values, reset }),
+}
+
+// Registry credentials for private images (passwords are never returned)
+export const registriesApi = {
+  list:   ()                          => request('GET',    '/registries'),
+  save:   (host, username, password)  => request('PUT',    `/registries/${encodeURIComponent(host)}`, { username, password: password || null }),
+  remove: (host)                      => request('DELETE', `/registries/${encodeURIComponent(host)}`),
+  test:   ({ host, username, password, image }) =>
+    request('POST', '/registries/test', { host, username, password: password || null, image: image || null }),
+}
+
+/** Registry host of an image repository: 'nginx' → 'docker.io', 'ghcr.io/o/a' → 'ghcr.io'. */
+export function registryHostOf(repository = '') {
+  const first = repository.split('/')[0]
+  if (repository.includes('/') && (first.includes('.') || first.includes(':') || first === 'localhost')) {
+    const host = first.toLowerCase()
+    return ['index.docker.io', 'registry-1.docker.io'].includes(host) ? 'docker.io' : host
+  }
+  return 'docker.io'
 }
 
 // Compose

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, composeApi } from '../api/client'
+import { api, composeApi, registriesApi, registryHostOf } from '../api/client'
 
 /**
  * Central data hook.
@@ -18,6 +18,8 @@ export function useContainers() {
   const [toasts, setToasts]           = useState([])     // [{ id, msg, type }]
   // Names of containers with an update in flight - drives the per-row loader.
   const [updatingNames, setUpdatingNames] = useState(new Set())
+  // Names of containers being checked on their own (row "Scan image").
+  const [scanningNames, setScanningNames] = useState(new Set())
   // Whether the Progress Log should be shown. Only user-initiated scans/updates
   // open it - a scan detected on page load (e.g. the startup scan) does not.
   const [logVisible, setLogVisible] = useState(false)
@@ -197,14 +199,66 @@ export function useContainers() {
     }
   }, [notify, startPolling])
 
-  const deleteContainer = useCallback(async (name) => {
+  // ── Single-container scan ─────────────────────────────────────────────────
+  // Checks one container against its registry now (no cache) and patches its
+  // row in place - used by the row menu and after saving registry credentials.
+  const scanOne = useCallback(async (name, { quiet = false } = {}) => {
+    setScanningNames(prev => new Set(prev).add(name))
+    try {
+      const updated = await api.scanContainer(name)
+      setContainers(prev => prev.map(c => (c.name === name ? updated : c)))
+      if (!quiet) {
+        const msg = {
+          update_available: [`${name}: update available (${updated.latest_tag})`, 'warning'],
+          up_to_date:       [`${name}: up to date`, 'success'],
+          error:            [`${name}: ${updated.error_message || 'check failed'}`, 'error'],
+        }[updated.update_status] ?? [`${name}: status unknown`, 'info']
+        notify(...msg)
+      }
+      return updated
+    } catch (e) {
+      if (!quiet) notify(e.message, 'error')
+      return null
+    } finally {
+      setScanningNames(prev => { const next = new Set(prev); next.delete(name); return next })
+    }
+  }, [notify])
+
+  /** Rescan every container whose image comes from `host` (after its credentials change). */
+  const scanRegistry = useCallback(async (host) => {
+    const targets = containers.filter(c => registryHostOf(c.repository) === host)
+    if (!targets.length) return
+    const results = []
+    for (const c of targets) results.push(await scanOne(c.name, { quiet: true }))
+    const ok = results.filter(r => r && r.update_status !== 'error').length
+    const failed = targets.length - ok
+    notify(
+      failed
+        ? `Rescanned ${targets.length} image(s) from ${host}: ${failed} still failing - open the error for details.`
+        : `Rescanned ${targets.length} image(s) from ${host} - all checked.`,
+      failed ? 'warning' : 'success',
+    )
+  }, [containers, scanOne, notify])
+
+  /** Remove a container; with `removeCredentialsFor`, also drop that
+   *  registry's saved credentials (only once the container is gone). */
+  const deleteContainer = useCallback(async (name, { removeCredentialsFor = null } = {}) => {
     try {
       await api.deleteContainer(name)
       notify(`${name} removed`, 'success')
-      await fetchContainers()
     } catch (e) {
       notify(e.message, 'error')
+      return
     }
+    if (removeCredentialsFor) {
+      try {
+        await registriesApi.remove(removeCredentialsFor)
+        notify(`Credentials for ${removeCredentialsFor} removed`, 'success')
+      } catch (e) {
+        notify(`${name} was removed, but its registry credentials weren't: ${e.message}`, 'error')
+      }
+    }
+    await fetchContainers()
   }, [notify, fetchContainers])
 
   const testEmail = useCallback(async () => {
@@ -248,8 +302,11 @@ export function useContainers() {
     toasts,
     dismissToast,
     updatingNames,
+    scanningNames,
     // actions
     triggerScan,
+    scanOne,
+    scanRegistry,
     updateOne,
     updateSelected,
     updateAll,

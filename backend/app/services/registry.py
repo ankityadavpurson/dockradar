@@ -4,14 +4,25 @@ Queries Docker Hub (and compatible registries) for the latest image tags.
 Implements a TTL-based in-memory cache to reduce API calls.
 """
 
+import base64
 import logging
+import threading
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
+from urllib.parse import urljoin
 
 import re
 import requests
 
 from app.core.config import config
+from app.core.registry_auth import DOCKERHUB, normalize_host
+
+# (host) → (username, password) or None. Defaults to the saved-credential
+# store's lookup; tests pass their own.
+CredentialLookup = Callable[[str], Optional[tuple[str, str]]]
+
+# Most tag-list pages to follow (GHCR returns long tag lists in pages).
+MAX_TAG_PAGES = 20
 
 logger = logging.getLogger(__name__)
 
@@ -68,13 +79,45 @@ class RegistryCache:
         self._store.clear()
 
 
+def _auth_hint(host: str) -> str:
+    """Registry-specific advice on what a token needs."""
+    if host == "ghcr.io":
+        return " (use a classic GitHub token with the read:packages scope)"
+    if host == DOCKERHUB:
+        return " (use a Docker Hub access token with read access)"
+    return ""
+
+
 class RegistryService:
     """Service for checking Docker image versions against registries."""
 
-    def __init__(self):
+    def __init__(self, credentials: Optional[CredentialLookup] = None):
         self._cache = RegistryCache(ttl=config.REGISTRY_CACHE_TTL)
         self._session = requests.Session()
         self._session.headers.update({"User-Agent": "DockRadar/1.0"})
+        if credentials is None:
+            from app.core.registry_auth import get_credential_store
+            credentials = get_credential_store().get
+        self._credentials = credentials
+        # (realm, service, scope, username) → (expires_at, token)
+        self._tokens: dict[tuple, tuple[float, str]] = {}
+        self._tokens_lock = threading.Lock()
+        # Whether saved credentials were rejected during the current lookup
+        # (per thread - scans check containers in parallel).
+        self._local = threading.local()
+
+    def _creds(self, host: str) -> Optional[tuple[str, str]]:
+        try:
+            return self._credentials(normalize_host(host))
+        except Exception as exc:
+            logger.debug("Credential lookup for %s failed: %s", host, exc)
+            return None
+
+    def credentials_changed(self):
+        """Saved credentials were edited: forget cached results and tokens."""
+        with self._tokens_lock:
+            self._tokens.clear()
+        self._cache.clear()
 
     def set_cache_ttl(self, ttl: int):
         """Apply a new REGISTRY_CACHE_TTL (from the Settings page) without a restart."""
@@ -106,6 +149,7 @@ class RegistryService:
         failures; anything else is turned into a short message here so the UI
         can explain why a container shows as 'error'.
         """
+        self._local.rejected = False
         try:
             repo = self._normalize_repo(repository)
             is_official = "/" not in repo
@@ -117,6 +161,11 @@ class RegistryService:
             return latest_tag, status, None
 
         except RegistryError as exc:
+            if getattr(self._local, "rejected", False):
+                host = normalize_host(self._split_registry(self._normalize_repo(repository))[0])
+                exc = RegistryError(
+                    f"Credentials for {host} were rejected - check the username and token{_auth_hint(host)}"
+                )
             logger.warning("Registry check failed for %s: %s", repository, exc)
             return "unknown", "error", str(exc)[:300]
         except requests.RequestException as exc:
@@ -148,9 +197,18 @@ class RegistryService:
         params = {"page_size": 25, "ordering": "last_updated"}
 
         resp = self._session.get(url, params=params, timeout=10)
+        if resp.status_code in (401, 403, 404) and self._creds(DOCKERHUB):
+            # Private repositories are hidden from the anonymous Hub API (it
+            # answers 404); the registry API accepts the saved credentials.
+            logger.debug("Docker Hub API returned %d for %s - using the registry API with saved credentials",
+                         resp.status_code, image_path)
+            return self._check_registry_v2(f"registry-1.docker.io/{image_path}", current_tag, local_digest)
         if resp.status_code == 404:
             logger.warning("Repository not found on Docker Hub: %s", repo)
-            raise RegistryError("Repository not found on Docker Hub")
+            raise RegistryError(
+                "Repository not found on Docker Hub - if it is private, "
+                "add credentials for docker.io in Settings → Registries"
+            )
         resp.raise_for_status()
 
         data = resp.json()
@@ -206,17 +264,12 @@ class RegistryService:
         Returns the Docker-Content-Digest header value (sha256:...) or None on failure.
         """
         try:
-            # Step 1: get an anonymous pull token from Docker Hub auth
-            token_resp = self._session.get(
-                DOCKERHUB_TOKEN_URL,
-                params={
-                    "service": "registry.docker.io",
-                    "scope": f"repository:{image_path}:pull",
-                },
-                timeout=10,
+            # Step 1: get a pull token from Docker Hub auth (signed in when
+            # credentials are saved - which also lifts the anonymous rate limit)
+            token = self._fetch_token(
+                DOCKERHUB_TOKEN_URL, "registry.docker.io",
+                f"repository:{image_path}:pull", DOCKERHUB,
             )
-            token_resp.raise_for_status()
-            token = token_resp.json().get("token")
             if not token:
                 return None
 
@@ -255,22 +308,12 @@ class RegistryService:
         """
         registry, name = self._split_registry(repository)
 
-        # ── Step 1: Tag comparison (with automatic Bearer auth) ───────────────
+        # ── Step 1: Tag comparison (with automatic Bearer / Basic auth) ───────
         url = f"https://{registry}/v2/{name}/tags/list"
-        resp = self._session.get(url, timeout=10)
-
-        # Handle Bearer auth challenge (common on lscr.io, ghcr.io, etc.)
-        if resp.status_code == 401:
-            token = self._get_bearer_token_v2(resp, registry, name)
-            if token:
-                resp = self._session.get(
-                    url,
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=10,
-                )
+        resp, authorization = self._get_with_auth(url, registry, name)
 
         if resp.status_code == 200:
-            tags = resp.json().get("tags", [])
+            tags = self._read_all_tags(resp, authorization)
             latest_tag = self._find_latest_semver(tags, current_tag)
 
             if latest_tag != current_tag:
@@ -322,7 +365,16 @@ class RegistryService:
 
         # ── Step 4: Nothing worked ────────────────────────────────────────────
         if resp.status_code in (401, 403):
-            raise RegistryError("Registry requires authentication to read tags")
+            host = normalize_host(registry)
+            if self._creds(host):
+                raise RegistryError(
+                    f"Credentials for {host} were rejected or can't read this image - "
+                    f"check the username and token{_auth_hint(host)}"
+                )
+            raise RegistryError(
+                f"Registry requires authentication to read tags - "
+                f"add credentials for {host} in Settings → Registries"
+            )
         logger.warning("Unexpected status %d from %s for %s", resp.status_code, registry, name)
         raise RegistryError(f"Registry returned HTTP {resp.status_code}")
 
@@ -330,20 +382,8 @@ class RegistryService:
         """Fetch manifest digest from a generic v2 registry, handling Bearer auth."""
         try:
             url = f"https://{registry}/v2/{name}/manifests/{tag}"
-            resp = self._session.head(
-                url,
-                headers={"Accept": MANIFEST_ACCEPT},
-                timeout=10,
-            )
-            # Handle Bearer auth challenge
-            if resp.status_code == 401:
-                token = self._get_bearer_token_v2(resp, registry, name)
-                if token:
-                    resp = self._session.head(
-                        url,
-                        headers={"Authorization": f"Bearer {token}", "Accept": MANIFEST_ACCEPT},
-                        timeout=10,
-                    )
+            resp, _ = self._get_with_auth(url, registry, name, method="HEAD",
+                                          headers={"Accept": MANIFEST_ACCEPT})
             if resp.status_code != 200:
                 return None
             return resp.headers.get("Docker-Content-Digest")
@@ -351,39 +391,175 @@ class RegistryService:
             logger.debug("Could not fetch remote digest for %s/%s:%s - %s", registry, name, tag, exc)
             return None
 
+    def _request(self, method: str, url: str, headers: dict) -> "requests.Response":
+        if method == "HEAD":
+            return self._session.head(url, headers=headers, timeout=10)
+        return self._session.get(url, headers=headers, timeout=10)
+
+    def _get_with_auth(
+        self, url: str, registry: str, name: str, method: str = "GET",
+        headers: Optional[dict] = None,
+    ) -> tuple["requests.Response", Optional[str]]:
+        """Request url, answering a 401 challenge (Bearer token or Basic) with
+        an anonymous token or the saved credentials for the registry.
+        Returns (response, the Authorization header used or None)."""
+        headers = dict(headers or {})
+        resp = self._request(method, url, headers)
+        if resp.status_code != 401:
+            return resp, None
+        authorization = self._authorization_for(resp, registry, name)
+        if not authorization:
+            return resp, None
+        headers["Authorization"] = authorization
+        return self._request(method, url, headers), authorization
+
+    def _authorization_for(self, challenge_resp: "requests.Response", registry: str, name: str) -> Optional[str]:
+        """Authorization header answering a WWW-Authenticate challenge."""
+        auth_header = challenge_resp.headers.get("WWW-Authenticate", "")
+        scheme = auth_header.split(" ", 1)[0].lower()
+        if scheme == "basic":
+            creds = self._creds(registry)
+            if not creds:
+                return None
+            raw = base64.b64encode(f"{creds[0]}:{creds[1]}".encode()).decode()
+            return f"Basic {raw}"
+        if scheme == "bearer":
+            token = self._get_bearer_token_v2(challenge_resp, registry, name)
+            return f"Bearer {token}" if token else None
+        return None
+
     def _get_bearer_token_v2(self, challenge_resp: "requests.Response", registry: str, name: str) -> Optional[str]:
         """
-        Parse a WWW-Authenticate Bearer challenge and fetch an anonymous token.
+        Parse a WWW-Authenticate Bearer challenge and fetch a token - signed in
+        with the saved credentials for the registry when there are any, else
+        anonymous.
 
         Works for registries like lscr.io, ghcr.io, gcr.io that use the
         standard Docker token auth spec (https://distribution.github.io/distribution/spec/auth/token/).
         """
         auth_header = challenge_resp.headers.get("WWW-Authenticate", "")
-        if not auth_header.startswith("Bearer "):
+        if not auth_header.lower().startswith("bearer "):
             return None
+        realm = re.search(r'realm="([^"]+)"', auth_header)
+        service = re.search(r'service="([^"]+)"', auth_header)
+        scope = re.search(r'scope="([^"]+)"', auth_header)
+        if not realm:
+            return None
+        return self._fetch_token(
+            realm.group(1),
+            service.group(1) if service else None,
+            scope.group(1) if scope else f"repository:{name}:pull",
+            registry,
+        )
+
+    def _fetch_token(self, realm: str, service: Optional[str], scope: Optional[str], registry: str) -> Optional[str]:
+        """Get (and briefly cache) a token from a registry token realm."""
+        creds = self._creds(registry)
+        key = (realm, service, scope, creds[0] if creds else None)
+        now = time.time()
+        with self._tokens_lock:
+            cached = self._tokens.get(key)
+            if cached and cached[0] > now:
+                return cached[1]
+
+        params: dict = {}
+        if service:
+            params["service"] = service
+        if scope:
+            params["scope"] = scope
         try:
-            realm = re.search(r'realm="([^"]+)"', auth_header)
-            service = re.search(r'service="([^"]+)"', auth_header)
-            scope = re.search(r'scope="([^"]+)"', auth_header)
-
-            if not realm:
+            token_resp = self._session.get(
+                realm, params=params, auth=creds if creds else None, timeout=10,
+            )
+            if creds and token_resp.status_code in (401, 403):
+                logger.warning("%s rejected the registry credentials (HTTP %d)",
+                               normalize_host(registry), token_resp.status_code)
+                self._local.rejected = True
                 return None
-
-            params: dict = {}
-            if service:
-                params["service"] = service.group(1)
-            if scope:
-                params["scope"] = scope.group(1)
-            else:
-                params["scope"] = f"repository:{name}:pull"
-
-            token_resp = self._session.get(realm.group(1), params=params, timeout=10)
             token_resp.raise_for_status()
             data = token_resp.json()
-            return data.get("token") or data.get("access_token")
         except Exception as exc:
             logger.debug("Could not get Bearer token from %s: %s", registry, exc)
             return None
+        token = data.get("token") or data.get("access_token")
+        if not token:
+            return None
+        try:
+            ttl = int(data.get("expires_in") or 60)
+        except (TypeError, ValueError):
+            ttl = 60
+        with self._tokens_lock:
+            self._tokens[key] = (now + max(10, ttl - 10), token)
+        return token
+
+    def _read_all_tags(self, first: "requests.Response", authorization: Optional[str]) -> list[str]:
+        """Tags from a tag-list response, following `Link: <...>; rel="next"`
+        pages (GHCR and others page long tag lists)."""
+        tags = list(first.json().get("tags") or [])
+        resp = first
+        for _ in range(MAX_TAG_PAGES - 1):
+            link = (getattr(resp, "headers", None) or {}).get("Link", "")
+            m = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', link or "")
+            if not m:
+                break
+            next_url = urljoin(getattr(resp, "url", "") or "", m.group(1))
+            headers = {"Authorization": authorization} if authorization else {}
+            try:
+                resp = self._session.get(next_url, headers=headers, timeout=10)
+            except requests.RequestException as exc:
+                logger.debug("Stopped reading tag pages at %s: %s", next_url, exc)
+                break
+            if resp.status_code != 200:
+                break
+            tags.extend(resp.json().get("tags") or [])
+        return tags
+
+    def test_credentials(self, host: str, username: str, password: str,
+                         repository: Optional[str] = None) -> tuple[bool, str]:
+        """Try signing in to a registry and, when a repository is given,
+        reading its tags. Returns (ok, human message)."""
+        host = normalize_host(host)
+        api_host = "registry-1.docker.io" if host == DOCKERHUB else host
+        name = None
+        if repository and repository.strip():
+            name = repository.strip()
+            for prefix in (f"{host}/", f"{api_host}/", "docker.io/", "index.docker.io/"):
+                if name.startswith(prefix):
+                    name = name[len(prefix):]
+                    break
+            name = name.split("@", 1)[0]
+            if ":" in name.split("/")[-1]:
+                name = name.rsplit(":", 1)[0]
+            if host == DOCKERHUB and "/" not in name:
+                name = f"library/{name}"
+
+        tester = RegistryService(credentials=lambda _h: (username, password))
+        tester._session = self._session
+        tester._local.rejected = False
+        url = f"https://{api_host}/v2/{name}/tags/list?n=1" if name else f"https://{api_host}/v2/"
+        try:
+            resp, _ = tester._get_with_auth(url, api_host, name or "")
+            if not name and resp.status_code == 401 and not tester._local.rejected:
+                # /v2/ asks for a token without a scope on some registries:
+                # fetch one anyway to check the login itself.
+                m = re.search(r'realm="([^"]+)"', resp.headers.get("WWW-Authenticate", ""))
+                s = re.search(r'service="([^"]+)"', resp.headers.get("WWW-Authenticate", ""))
+                if m and tester._fetch_token(m.group(1), s.group(1) if s else None, None, api_host):
+                    return True, f"Signed in to {host}."
+        except requests.RequestException as exc:
+            return False, f"Could not reach {api_host} ({exc.__class__.__name__})."
+
+        if tester._local.rejected:
+            return False, f"{host} rejected the username or token{_auth_hint(host)}."
+        if resp.status_code == 200:
+            return True, (f"Signed in - {name} can be read." if name else f"Signed in to {host}.")
+        if resp.status_code in (401, 403):
+            if name:
+                return False, f"{name} can't be read with these credentials{_auth_hint(host)}."
+            return False, f"{host} rejected the username or token{_auth_hint(host)}."
+        if resp.status_code == 404 and name:
+            return False, f"{name} was not found on {host}."
+        return False, f"{api_host} returned HTTP {resp.status_code}."
 
     @staticmethod
     def _normalize_repo(repository: str) -> str:
