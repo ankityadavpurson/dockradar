@@ -9,6 +9,11 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [13.25.1] - 2026-11-30
+
+### Changed
+- render the whole UI with xedonium components
+
 ## [13.25.0] - 2026-11-30
 
 ### Added
@@ -345,7 +350,8 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.1...HEAD
+[13.25.1]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.0...v13.25.1
 [13.25.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.24.0...v13.25.0
 [13.24.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.23.0...v13.24.0
 [13.23.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.2...v13.23.0
