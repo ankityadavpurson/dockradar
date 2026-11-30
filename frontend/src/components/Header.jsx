@@ -6,6 +6,9 @@ import ThemeToggle from 'xedonium/ThemeToggle'
 import Container from 'xedonium/Container'
 import Flex from 'xedonium/Flex'
 import logo from '../../assets/logo.svg'
+import Stack from 'xedonium/Stack'
+import Image from 'xedonium/Image'
+import StatusDot from './StatusDot'
 
 export default function Header({ health, containers, page, onOpenSettings, onOpenHome }) {
   const total = containers.length
@@ -25,13 +28,13 @@ export default function Header({ health, containers, page, onOpenSettings, onOpe
   )
 
   return (
-    <header className="sticky top-0 z-40 border-b border-app-border bg-app-bg/95 backdrop-blur">
+    <Stack as="header" gap={0} className="sticky top-0 z-40 border-b border-app-border bg-app-bg/95 backdrop-blur">
       <Container as={Flex} maxWidth="max-w-[1400px]" align="center" gap={2} className="h-14 sm:gap-3 md:gap-5">
 
         {/* Logo */}
         <TextLink href="#/" onClick={e => { if (onOpenHome) { e.preventDefault(); onOpenHome() } }}
           className="flex min-w-0 shrink-0 items-center gap-2 !no-underline sm:gap-2.5" aria-label="DockRadar dashboard">
-          <img src={logo} alt="" className="h-6 w-6 sm:h-7 sm:w-7" />
+          <Image src={logo} alt="" loading="eager" fit="contain" className="!w-6 h-6 sm:h-7 sm:!w-7" />
           <span className="text-[15px] font-semibold text-app-strong sm:text-base">DockRadar</span>
         </TextLink>
 
@@ -42,11 +45,11 @@ export default function Header({ health, containers, page, onOpenSettings, onOpe
           {stats}
         </Flex>
 
-        <div className="flex-1" />
+        <Flex className="flex-1" />
 
         <Flex as="span" align="center" gap={2} className="shrink-0 px-1 text-[13px] sm:px-0"
           title={connected ? 'Docker connected' : 'Docker offline'}>
-          <span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-red-500'}`} />
+          <StatusDot color={connected ? 'success' : 'danger'} />
           <span className={`hidden md:inline ${connected ? 'text-app-soft' : 'text-red-500'}`}>
             {connected ? 'Docker connected' : 'Docker offline'}
           </span>
@@ -75,7 +78,7 @@ export default function Header({ health, containers, page, onOpenSettings, onOpe
         className="h-8 whitespace-nowrap border-t border-app-border/60 text-[13px] sm:hidden">
         {stats}
       </Container>
-    </header>
+    </Stack>
   )
 }
 

@@ -9,6 +9,7 @@ import RefreshCwIcon from 'xedonium/icons/RefreshCw'
 import SearchIcon from 'xedonium/icons/Search'
 import Switch from 'xedonium/Switch'
 import Flex from 'xedonium/Flex'
+import Stack from 'xedonium/Stack'
 
 export default function Toolbar({
   isBusy, selectedCount, outdatedCount, visibleCount, totalCount,
@@ -51,9 +52,9 @@ export default function Toolbar({
         Compose
       </Button>
 
-      <div className="hidden flex-1 sm:block" />
+      <Flex className="hidden flex-1 sm:flex" />
 
-      <div className="relative w-full transition-[width] sm:w-48 sm:focus-within:w-64">
+      <Stack gap={0} className="relative w-full transition-[width] sm:w-48 sm:focus-within:w-64">
         <Input
           type="search"
           placeholder="Search containers"
@@ -65,7 +66,7 @@ export default function Toolbar({
           clearLabel="Clear search"
           className="!h-[38px] [&::-webkit-search-cancel-button]:hidden"
         />
-      </div>
+      </Stack>
 
       {filtering && (
         <span className="text-xs text-app-muted whitespace-nowrap tabular-nums px-1"

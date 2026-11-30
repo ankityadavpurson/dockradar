@@ -20,6 +20,8 @@ import Stack from 'xedonium/Stack'
 import { composeApi } from '../api/client'
 import ComposeFileEditor from './ComposeFileEditor'
 import ServicePicker from './ServicePicker'
+import BodyText from 'xedonium/BodyText'
+import StatusDot from './StatusDot'
 
 // ── Helper components ─────────────────────────────────────────────────────────
 
@@ -81,9 +83,9 @@ function DownloadPanel({ file, onClose }) {
 
   return (
     <Alert tone="success" title="Update complete" onClose={onClose} icon={<CheckCircleIcon className="h-4 w-4 shrink-0" />}>
-      <p className="mb-3">
+      <BodyText className="mb-3 !text-inherit">
         Download or copy the updated <span className="font-mono font-semibold">{file.filename}</span> compose file.
-      </p>
+      </BodyText>
       <Flex gap={2}>
         <Button onClick={handleDownload} className="flex-1">
           <DownloadIcon className="h-[13px] w-[13px] shrink-0" />
@@ -128,7 +130,7 @@ function ContainerRow({ container, association, composeFiles, labels, onAssociat
     <Grid cols={1} responsive={false} gap={3} className="-mx-3 items-center px-3 py-2 hover:bg-app-bg"
       style={{ gridTemplateColumns: 'minmax(0, 7rem) minmax(0, 1fr) 38px' }}>
       <Flex align="center" gap={2} className="min-w-0">
-        <span className={`h-2 w-2 shrink-0 rounded-full ${container.status === 'running' ? 'bg-emerald-500' : 'bg-app-border'}`} />
+        <StatusDot color={container.status === 'running' ? 'success' : 'secondary'} />
         <span className="truncate text-sm font-semibold text-app-text" title={container.name}>{container.name}</span>
       </Flex>
 
@@ -336,9 +338,9 @@ export default function ComposeManager({ containers, onClose, lastUpdatedFile })
           <Stack gap={1}>
             <Label className="mb-1">Container associations</Label>
             {composeFiles.length === 0 ? (
-              <p className="py-2 text-sm text-app-muted">Upload a compose file above to start linking containers.</p>
+              <BodyText className="py-2 !text-app-muted">Upload a compose file above to start linking containers.</BodyText>
             ) : containers.length === 0 ? (
-              <p className="py-2 text-sm text-app-muted">No containers found. Run a scan first.</p>
+              <BodyText className="py-2 !text-app-muted">No containers found. Run a scan first.</BodyText>
             ) : (
               <Stack gap={1}>
                 {containers.map(c => (

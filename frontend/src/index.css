@@ -9,3 +9,7 @@ html[data-theme='dark'] {
   --color-app-border: 36 50 64;
   --color-app-muted: 140 154 166;
 }
+
+/* Diff line colors (DiffView). */
+:root { --diff-removed: #b91c1c; --diff-added: #065f46; }
+html[data-theme='dark'] { --diff-removed: #fca5a5; --diff-added: #6ee7b7; }

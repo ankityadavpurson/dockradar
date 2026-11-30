@@ -15,6 +15,9 @@ import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
 import CheckBox from './CheckBox'
 import RowMenu from './RowMenu'
+import BodyText from 'xedonium/BodyText'
+import HelperText from 'xedonium/HelperText'
+import StatusDot from './StatusDot'
 
 const STATUS_CFG = {
   up_to_date:       { label: 'Up to date',       color: 'success'   },
@@ -24,13 +27,11 @@ const STATUS_CFG = {
 }
 
 export const DOCKER_DOT = {
-  running: 'bg-emerald-500',
-  exited:  'bg-red-500',
-  paused:  'bg-amber-500',
-  created: 'bg-app-muted',
-  dead:    'bg-app-border',
+  running: 'success',
+  exited:  'danger',
+  paused:  'warning',
 }
-export const DEFAULT_DOT = 'bg-app-border'
+export const DEFAULT_DOT = 'secondary'
 
 /** Look of a row whose container isn't running. */
 export const DIMMED_STYLE = { filter: 'saturate(0.4) opacity(0.7)' }
@@ -151,7 +152,7 @@ function ContainerCard({
       <Flex align="center" gap={2} className="min-w-0">
         <CheckBox id={`card-check-${c.id}`} ariaLabel={`Select ${c.name}`}
           checked={isSel} onChange={() => onToggleSelect(c.id)} />
-        <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}
+        <StatusDot color={dot}
           role="img" aria-label={`Container ${c.status}`} />
         <TextLink linkComponent="button" type="button" className="truncate text-left text-sm font-semibold"
           title={`View details for ${c.name}`}
@@ -169,7 +170,7 @@ function ContainerCard({
         </Flex>
       </Flex>
 
-      <div className="truncate font-mono text-xs text-app-muted">{c.repository}</div>
+      <HelperText as="div" className="truncate font-mono">{c.repository}</HelperText>
 
       <Flex align="center" wrap gap={2}>
         <TagLabel container={c} />
@@ -212,7 +213,7 @@ export function StatusPill({ status, errorMessage, onShowError }) {
       onKeyDown={clickable
         ? (e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onShowError() } })
         : undefined}>
-      <span className="h-1.5 w-1.5 rounded-full bg-current" />
+      <StatusDot className="[&>span]:!h-1.5 [&>span]:!w-1.5 [&>span]:!bg-current" />
       {s.label}
     </Pill>
   )
@@ -251,13 +252,13 @@ export default function ContainerTable({
         <BoxIcon className="h-10 w-10 shrink-0 mb-4" />
         {isFiltered ? (
           <>
-            <p className="mb-1 text-base font-semibold text-app-text">No matching containers</p>
-            <p className="text-sm">Nothing matches the current search or filter - clear them to see all containers.</p>
+            <BodyText className="mb-1 !text-base font-semibold">No matching containers</BodyText>
+            <BodyText className="!text-app-muted">Nothing matches the current search or filter - clear them to see all containers.</BodyText>
           </>
         ) : (
           <>
-            <p className="mb-1 text-base font-semibold text-app-text">No containers found</p>
-            <p className="text-sm">Select <span className="font-semibold text-app-text">Scan</span> to discover Docker containers.</p>
+            <BodyText className="mb-1 !text-base font-semibold">No containers found</BodyText>
+            <BodyText className="!text-app-muted">Select <span className="font-semibold text-app-text">Scan</span> to discover Docker containers.</BodyText>
           </>
         )}
       </Stack>
@@ -266,7 +267,7 @@ export default function ContainerTable({
 
   // Stopped containers are dimmed (the grid has no per-row class, so each cell does it).
   const dim = (c, node) => (
-    <div style={c.status === 'running' ? undefined : DIMMED_STYLE}>{node}</div>
+    <Stack gap={0} align="start" style={c.status === 'running' ? undefined : DIMMED_STYLE}>{node}</Stack>
   )
 
   const columns = [
@@ -275,7 +276,7 @@ export default function ContainerTable({
       render: c => dim(c, (
         <>
           <Flex align="center" gap={2}>
-            <span className={`h-2 w-2 rounded-full ${DOCKER_DOT[c.status] ?? DEFAULT_DOT}`}
+            <StatusDot color={DOCKER_DOT[c.status] ?? DEFAULT_DOT}
               title={c.status} role="img" aria-label={`Container ${c.status}`} />
             <TextLink linkComponent="button" type="button" className="text-left text-sm font-semibold"
               title={`View details for ${c.name}`}
@@ -285,7 +286,7 @@ export default function ContainerTable({
             <StoppedBadge status={c.status} />
           </Flex>
           <span className="font-mono text-xs text-app-muted">{c.repository}</span>
-          <div className="font-mono text-[11px] text-app-muted opacity-70">{c.short_id}</div>
+          <HelperText as="div" className="font-mono !text-[11px] opacity-70">{c.short_id}</HelperText>
         </>
       )),
     },
@@ -349,7 +350,7 @@ export default function ContainerTable({
   return (
     <>
     {/* Mobile: card list */}
-    <div className="lg:hidden">
+    <Stack gap={0} className="lg:hidden">
       {sorted.map(c => (
         <ContainerCard key={c.id}
           c={c}
@@ -370,10 +371,10 @@ export default function ContainerTable({
           onShowError={onShowError}
         />
       ))}
-    </div>
+    </Stack>
 
     {/* Desktop: data grid */}
-    <div className="hidden lg:block">
+    <Stack gap={0} className="hidden min-w-0 lg:flex">
       <DataGrid
         caption="Containers"
         columns={columns}
@@ -386,7 +387,7 @@ export default function ContainerTable({
         empty="No containers"
         className="!gap-0 [&>div:first-child]:border-0 [&>div:last-child]:items-end [&>div:last-child]:border-t [&>div:last-child]:border-app-border [&>div:last-child]:px-4 [&>div:last-child]:py-3"
       />
-    </div>
+    </Stack>
     </>
   )
 }

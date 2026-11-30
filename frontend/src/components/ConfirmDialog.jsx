@@ -1,4 +1,5 @@
 import XConfirmDialog from 'xedonium/ConfirmDialog'
+import BodyText from 'xedonium/BodyText'
 
 export default function ConfirmDialog({
   open, title, message, onConfirm, onCancel,
@@ -13,7 +14,7 @@ export default function ConfirmDialog({
       onConfirm={onConfirm}
       onClose={onCancel}
     >
-      <p className="whitespace-pre-line">{message}</p>
+      <BodyText className="whitespace-pre-line">{message}</BodyText>
       {children}
     </XConfirmDialog>
   )

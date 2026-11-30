@@ -22,6 +22,8 @@ import Stack from 'xedonium/Stack'
 import radarLoader from '../../assets/radar-loader.svg'
 import { setApiKey, settingsApi } from '../api/client'
 import RegistriesCard from './RegistriesCard'
+import BodyText from 'xedonium/BodyText'
+import Loader from 'xedonium/Loader'
 
 const GROUPS = [
   { id: 'scanning', title: 'Scanning',
@@ -184,10 +186,8 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
             <Button variant="secondary" onClick={load}>Try again</Button>
           </>
         ) : (
-          <>
-            <img src={radarLoader} alt="" className="h-16 w-16" />
-            <div>Loading settings…</div>
-          </>
+          <Loader variant="stacked" icon={radarLoader} iconMotion="none" label="Loading settings…"
+            className="[&_img]:!h-16 [&_img]:!w-16" />
         )}
       </Stack>
     )
@@ -237,7 +237,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
               />
             ) : undefined}
           >
-            <div className="divide-y divide-app-border">
+            <Stack gap={0} className="divide-y divide-app-border">
               {items.map(item => readOnly
                 ? <ReadOnlyRow key={item.key} item={item} />
                 : (
@@ -253,7 +253,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
                     onReset={() => reset(item.key)}
                   />
                 ))}
-            </div>
+            </Stack>
           </Card>
           </Fragment>
         )
@@ -264,7 +264,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
       </HelperText>
 
       {/* Save bar */}
-      <div className="sticky bottom-0 z-30 -mx-4 border-t border-app-border bg-app-bg/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+      <Stack gap={0} className="sticky bottom-0 z-30 -mx-4 border-t border-app-border bg-app-bg/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
         <Flex align="center" gap={3}>
           <span className="mr-auto text-sm text-app-muted" aria-live="polite">
             {dirty ? `${changeCount} unsaved` : <>No<span className="hidden sm:inline"> unsaved</span> changes</>}
@@ -275,7 +275,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
             {saving ? 'Saving…' : 'Save changes'}
           </Button>
         </Flex>
-      </div>
+      </Stack>
     </Stack>
     </>
   )
@@ -293,16 +293,16 @@ function TestEmailFooter({ recipient, dirty, testing, onTest }) {
   return (
     <Grid cols={1} responsive={false} gap={2}
       className="items-center py-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-6">
-      <div className="min-w-0">
+      <Stack gap={0} className="min-w-0">
         <Label className="!text-app-text">Test email</Label>
         <HelperText className="mt-1 !text-[13px] leading-relaxed">{note}</HelperText>
-      </div>
-      <div>
+      </Stack>
+      <Stack gap={0} align="start">
         <Button variant="secondary" onClick={onTest} disabled={testing || dirty || !recipient}>
           <SendIcon className="h-[13px] w-[13px] shrink-0" />
           {testing ? 'Sending…' : 'Send test email'}
         </Button>
-      </div>
+      </Stack>
     </Grid>
   )
 }
@@ -322,13 +322,13 @@ function RowShell({ item, children }) {
 /** Left column of a row: name (as the field's label), env key and help. */
 function SettingInfo({ item, htmlFor }) {
   return (
-    <div className="min-w-0">
+    <Stack gap={0} className="min-w-0">
       <Label htmlFor={htmlFor} id={htmlFor ? `${htmlFor}-label` : undefined} className="!text-app-text">
         {item.label}
       </Label>
-      <div className="font-mono text-[11px] text-app-muted">{item.key}</div>
+      <HelperText as="div" className="font-mono !text-[11px]">{item.key}</HelperText>
       {item.help && <HelperText className="mt-1 !text-[13px] leading-relaxed">{item.help}</HelperText>}
-    </div>
+    </Stack>
   )
 }
 
@@ -366,10 +366,10 @@ function SettingRow({ item, draft, hasDraft, pendingReset, error, onChange, onUn
       : item.is_set ? '•••••••• saved - type to replace' : 'Not set'
     control = (
       <Flex align="center" wrap gap={2}>
-        <div className="min-w-0 flex-1 basis-56">
+        <Stack gap={0} className="min-w-0 flex-1 basis-56">
           <PasswordInput id={id} value={removing ? '' : (draft ?? '')} onChange={onChange}
             placeholder={placeholder} autoComplete="new-password" aria-invalid={!!error} />
-        </div>
+        </Stack>
         {item.key === 'API_KEY' && (
           <Button variant="flat" onClick={() => onChange(randomKey())}
             tooltip="Fill in a random 48-character key">
@@ -425,9 +425,9 @@ function ReadOnlyRow({ item }) {
     <Grid cols={1} responsive={false} gap={1} className="px-5 py-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-6">
       <SettingInfo item={item} />
       <Stack gap={1} className="min-w-0 md:pt-0.5">
-        <div id={`setting-${item.key}`} className="break-all font-mono text-[13px] text-app-strong">
+        <BodyText as="div" id={`setting-${item.key}`} className="break-all font-mono !text-[13px] !text-app-strong">
           {empty ? <span className="font-sans text-app-muted">Docker default (local socket)</span> : String(item.value)}
-        </div>
+        </BodyText>
         <Flex align="center" wrap gap={1} className="gap-x-3 text-xs text-app-muted">
           <SourceTag source={item.source} />
           {showDefault && (

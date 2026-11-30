@@ -7,6 +7,7 @@ import Stack from 'xedonium/Stack'
 import { composeApi } from '../api/client'
 import Modal from './Modal'
 import ServicePicker from './ServicePicker'
+import BodyText from 'xedonium/BodyText'
 
 // Disambiguate files that share a filename (same rule as the Compose Manager).
 function buildFileLabels(composeFiles) {
@@ -83,11 +84,11 @@ export default function ComposeLinkDialog({ container, onLinked, onClose, onOpen
       {error && <Alert tone="danger"><span className="break-words">{error}</span></Alert>}
 
       {loading ? (
-        <div className="py-6 text-center text-sm text-app-muted">Loading compose files…</div>
+        <BodyText as="div" className="py-6 text-center !text-app-muted">Loading compose files…</BodyText>
       ) : composeFiles.length === 0 ? (
         <Stack align="center" gap={3} className="py-6 text-center">
           <FileCode2Icon className="h-7 w-7 shrink-0 text-app-muted" />
-          <p className="text-sm text-app-soft">Upload a compose file first, then come back to link it.</p>
+          <BodyText className="!text-app-soft">Upload a compose file first, then come back to link it.</BodyText>
           {onOpenManager && <Button onClick={onOpenManager}>Open Compose Manager</Button>}
         </Stack>
       ) : (

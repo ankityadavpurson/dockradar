@@ -25,6 +25,7 @@ import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
 import { api, registriesApi, registryHostOf } from '../api/client'
 import { isAuthError } from './ErrorDetailDialog'
+import BodyText from 'xedonium/BodyText'
 
 const ICON = { className: 'h-4 w-4 shrink-0 text-app-soft' }
 
@@ -39,7 +40,7 @@ function KV({ k, v, title }) {
 }
 
 function Line({ children }) {
-  return <div className="break-all font-mono text-[13px] text-app-soft">{children}</div>
+  return <BodyText as="div" className="break-all font-mono !text-[13px] !text-app-soft">{children}</BodyText>
 }
 
 function formatPorts(ports) {
@@ -180,26 +181,26 @@ export default function ContainerDetailDrawer({
           <KV k="file" v={data.compose.filename} />
           <KV k="service" v={data.compose.service_name} />
           {isLinked && onEditCompose && (
-            <div className="mt-2">
+            <Stack gap={0} align="start" className="mt-2">
               <Button variant="secondary"
                 onClick={onEditCompose} tooltip="Edit the linked compose file">
                 <EditIcon className="h-3.5 w-3.5 shrink-0" />
                 Edit compose file
               </Button>
-            </div>
+            </Stack>
           )}
         </>),
       })
       : section('compose', <FileCode2Icon {...ICON} />, 'Compose', {
         preview: 'no compose file linked',
         content: onLinkCompose && (
-          <div>
+          <Stack gap={0} align="start">
             <Button variant="secondary"
               onClick={onLinkCompose} tooltip="Link this container to a compose file">
               <LinkIcon className="h-3.5 w-3.5 shrink-0" />
               Link compose file
             </Button>
-          </div>
+          </Stack>
         ),
       }),
     section('image', <BoxIcon {...ICON} />, 'Image', {
@@ -234,14 +235,14 @@ export default function ContainerDetailDrawer({
             : 'Private images need a username and access token for this registry to be checked and updated.'}
         </HelperText>
         {onAddCredentials && repository && (
-          <div className="mt-1">
+          <Stack gap={0} align="start" className="mt-1">
             <Button variant={needsAuth ? 'default' : 'secondary'}
               onClick={() => onAddCredentials(registryHost, repository)}
               tooltip={`Open Settings → Registries for ${registryHost}`}>
               <LockIcon className="h-3.5 w-3.5 shrink-0" />
               {savedCreds ? `Edit credentials for ${registryHost}` : `Add credentials for ${registryHost}`}
             </Button>
-          </div>
+          </Stack>
         )}
       </>),
     }),
@@ -250,10 +251,10 @@ export default function ContainerDetailDrawer({
       content: labels.length === 0
         ? <Line>none</Line>
         : labels.map(([k, v]) => (
-          <div key={k} className="break-all font-mono text-xs">
+          <HelperText as="div" key={k} className="break-all font-mono">
             <span className="text-app-muted">{k}</span>
             {v && <span className="text-app-soft"> = {v}</span>}
-          </div>
+          </HelperText>
         )),
     }),
     section('coverage', <InfoIcon className="h-4 w-4 shrink-0 text-amber-500" />, 'Direct update coverage', {
