@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -187,6 +188,9 @@ class SettingsStore:
         self._box = get_secret_box(self._path.parent)
         self._lock = threading.Lock()
         self._overrides: dict[str, Any] = {}
+        # Saved secrets that can't be decrypted, as stored. Written back
+        # untouched so restoring the key recovers them.
+        self._locked: dict[str, str] = {}
         # What the env file / environment (or the built-in default) gives,
         # captured before any saved value is applied.
         self._base: dict[str, Any] = {
@@ -224,6 +228,7 @@ class SettingsStore:
             data = {}
 
         overrides: dict[str, Any] = {}
+        locked: dict[str, str] = {}
         plaintext_secrets = False
         for key, value in data.items():
             s = BY_KEY.get(key)
@@ -236,7 +241,8 @@ class SettingsStore:
                 try:
                     value = self._box.decrypt(value)
                 except SecretDecryptError as exc:
-                    logger.warning("Ignoring saved %s: %s", key, exc)
+                    locked[key] = value
+                    logger.warning("Saved %s is kept but can't be used: it %s", key, exc)
                     continue
             try:
                 overrides[key] = _coerce(s, value)
@@ -244,6 +250,7 @@ class SettingsStore:
                 logger.warning("Ignoring invalid saved value for %s: %s", key, exc)
         with self._lock:
             self._overrides = overrides
+            self._locked = locked
             self._apply()
             if plaintext_secrets:
                 try:
@@ -287,16 +294,27 @@ class SettingsStore:
         for s in SETTINGS:
             if s.editable:
                 setattr(self._cfg_cls, s.key, self._effective(s.key))
+        if "API_KEY" in self._locked and not self._cfg_cls.API_KEY:
+            # A key was set but can't be read. Treating it as "no key" would
+            # silently open the API to everyone, so refuse all requests instead.
+            self._cfg_cls.API_KEY = secrets.token_urlsafe(32)
+            logger.error(
+                "The saved API key can't be decrypted, so API requests are refused. Restore the "
+                "encryption key, or set API_KEY in the environment, and restart."
+            )
         self._cfg_cls.HIDDEN_NAMES = parse_hidden(self._cfg_cls.HIDDEN_REPOSITORY)
 
     def _write(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".json", dir=self._path.parent)
-        try:
-            stored = {
+        stored = {
+            **self._locked,
+            **{
                 k: (self._box.encrypt(v) if BY_KEY[k].kind == "secret" and isinstance(v, str) else v)
                 for k, v in self._overrides.items()
-            }
+            },
+        }
+        fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".json", dir=self._path.parent)
+        try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(stored, fh, indent=2, sort_keys=True)
             try:
@@ -391,12 +409,16 @@ class SettingsStore:
                 if overrides[key] == self._fallback(key, overrides):
                     overrides.pop(key)
 
-            previous = self._overrides
+            previous, previous_locked = self._overrides, self._locked
             self._overrides = overrides
+            # Only an explicit change or reset replaces an unreadable secret.
+            self._locked = {
+                k: v for k, v in self._locked.items() if k not in clean and k not in reset
+            }
             try:
                 self._write()
             except Exception:
-                self._overrides = previous
+                self._overrides, self._locked = previous, previous_locked
                 raise
             self._apply()
             after = {s.key: self._effective(s.key) for s in SETTINGS if s.editable}

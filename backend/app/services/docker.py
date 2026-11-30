@@ -32,6 +32,8 @@ class ContainerInfo:
     error_message: Optional[str] = None
     # Digest of the locally running image (sha256:...)
     local_digest: Optional[str] = None
+    # The last check compared local_digest with the registry's and they matched
+    digest_verified: bool = False
     # Raw config for recreation
     raw_config: dict = field(default_factory=dict)
 

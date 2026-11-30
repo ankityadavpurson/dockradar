@@ -82,6 +82,9 @@ class RegistryCredentialStore:
         self._box = get_secret_box(self._path.parent)
         self._lock = threading.Lock()
         self._creds: dict[str, dict[str, str]] = {}
+        # Entries whose password can't be decrypted, as stored. Written back
+        # untouched so restoring the key recovers them.
+        self._locked: dict[str, dict[str, str]] = {}
         self._listeners: list = []
 
     @property
@@ -106,6 +109,7 @@ class RegistryCredentialStore:
             data = {}
 
         creds: dict[str, dict[str, str]] = {}
+        locked: dict[str, dict[str, str]] = {}
         plaintext = False
         for host, entry in data.items():
             if not isinstance(entry, dict):
@@ -118,30 +122,35 @@ class RegistryCredentialStore:
                 try:
                     pw = self._box.decrypt(pw)
                 except SecretDecryptError as exc:
-                    logger.warning("Ignoring saved credentials for %s: the password %s", h, exc)
+                    locked[h] = {"username": user, "password": pw}
+                    logger.warning("Saved credentials for %s are kept but can't be used: the password %s", h, exc)
                     continue
                 creds[h] = {"username": user, "password": pw}
             else:
                 logger.warning("Ignoring invalid registry credentials for %s in %s", host, self._path)
         with self._lock:
             self._creds = creds
+            self._locked = locked
             if plaintext and creds:
                 try:
-                    self._write(creds)
+                    self._write(creds, locked)
                     logger.info("Encrypted the registry passwords stored in %s.", self._path)
                 except Exception as exc:
                     logger.warning("Could not re-save %s encrypted: %s", self._path, exc)
         if creds:
             logger.info("Loaded registry credentials for %s.", ", ".join(sorted(creds)))
 
-    def _write(self, creds: dict) -> None:
+    def _write(self, creds: dict, locked: dict) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".registries-", suffix=".json", dir=self._path.parent)
-        try:
-            stored = {
+        stored = {
+            **locked,
+            **{
                 h: {"username": c["username"], "password": self._box.encrypt(c["password"])}
                 for h, c in creds.items()
-            }
+            },
+        }
+        fd, tmp = tempfile.mkstemp(prefix=".registries-", suffix=".json", dir=self._path.parent)
+        try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(stored, fh, indent=2, sort_keys=True)
             try:
@@ -166,11 +175,13 @@ class RegistryCredentialStore:
     # ── Public API ──────────────────────────────────────────────────────────
 
     def list(self) -> list[dict]:
-        """Hosts and usernames only - passwords are never returned."""
+        """Hosts and usernames only - passwords are never returned. `locked`
+        entries can't be decrypted: their token has to be entered again."""
         with self._lock:
             return [
-                {"host": h, "username": c["username"], "has_password": bool(c["password"])}
-                for h, c in sorted(self._creds.items())
+                {"host": h, "username": c["username"], "has_password": h in self._creds,
+                 "locked": h not in self._creds}
+                for h, c in sorted({**self._locked, **self._creds}.items())
             ]
 
     def get(self, host: str) -> Optional[tuple[str, str]]:
@@ -215,8 +226,9 @@ class RegistryCredentialStore:
                 "username": username.strip(),
                 "password": password if password else creds[h]["password"],
             }
-            self._write(creds)
-            self._creds = creds
+            locked = {k: v for k, v in self._locked.items() if k != h}
+            self._write(creds, locked)
+            self._creds, self._locked = creds, locked
         logger.info("Saved registry credentials for %s.", h)
         self._changed()
         return h
@@ -224,11 +236,12 @@ class RegistryCredentialStore:
     def delete(self, host: str) -> bool:
         h = normalize_host(host)
         with self._lock:
-            if h not in self._creds:
+            if h not in self._creds and h not in self._locked:
                 return False
             creds = {k: v for k, v in self._creds.items() if k != h}
-            self._write(creds)
-            self._creds = creds
+            locked = {k: v for k, v in self._locked.items() if k != h}
+            self._write(creds, locked)
+            self._creds, self._locked = creds, locked
         logger.info("Removed registry credentials for %s.", h)
         self._changed()
         return True

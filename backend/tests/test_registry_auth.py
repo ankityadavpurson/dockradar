@@ -56,7 +56,8 @@ class TestHosts:
 class TestStore:
     def test_save_and_list_never_returns_password(self, store):
         store.upsert("ghcr.io", "lokixed", "ghp_secret")
-        assert store.list() == [{"host": "ghcr.io", "username": "lokixed", "has_password": True}]
+        assert store.list() == [
+            {"host": "ghcr.io", "username": "lokixed", "has_password": True, "locked": False}]
         assert "ghp_secret" not in json.dumps(store.list())
         assert store.get("GHCR.IO") == ("lokixed", "ghp_secret")
 
@@ -249,6 +250,39 @@ class TestGhcrPrivate:
         assert ok, msg
         ok, msg = svc.test_credentials("ghcr.io", "lokixed", "ghp_bad", "ghcr.io/lokixed/filebrowser")
         assert not ok and "rejected" in msg
+
+
+class TestDigestVerified:
+    REPO = "ghcr.io/lokixed/filebrowser"
+    CREDS = {"ghcr.io": ("lokixed", "ghp_good")}
+
+    @pytest.mark.parametrize("tag", ["latest", "1.0"])
+    def test_matching_digest(self, tag):
+        assert make_svc(FakeGhcr(), self.CREDS).check_image(self.REPO, tag, "sha256:remote") == (
+            tag, "up_to_date", None, True)
+
+    @pytest.mark.parametrize("digest", ["sha256:remote", None])
+    def test_not_verified_when_digest_cannot_be_compared(self, digest):
+        fake = FakeGhcr()
+        fake.head = lambda *a, **k: Resp(500)
+        assert make_svc(fake, self.CREDS).check_image(self.REPO, "latest", digest) == (
+            "latest", "up_to_date", None, False)
+
+    def test_result_is_not_shared_between_different_images(self):
+        svc = make_svc(FakeGhcr(), self.CREDS)
+        assert svc.check_image(self.REPO, "latest", "sha256:remote")[1::2] == ("up_to_date", True)
+        assert svc.check_image(self.REPO, "latest", "sha256:old")[1] == "update_available"
+        assert svc.check_image(self.REPO, "latest", "sha256:old")[3] is False
+        assert svc.check_image(self.REPO, "latest", "sha256:remote")[3] is True   # cached
+
+    @pytest.mark.parametrize("remote,verified", [("sha256:a", True), (None, False)])
+    def test_docker_hub(self, monkeypatch, remote, verified):
+        class Hub:
+            def get(self, *a, **k):
+                return Resp(200, {"results": [{"name": "latest"}]})
+        svc = make_svc(Hub(), {})
+        monkeypatch.setattr(svc, "_get_remote_digest_dockerhub", lambda *a: remote)
+        assert svc.check_image("nginx", "latest", "sha256:a") == ("latest", "up_to_date", None, verified)
 
 
 class FakeBasicRegistry:

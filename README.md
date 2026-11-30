@@ -368,9 +368,13 @@ permissions).
   decrypt them. Set `DOCKRADAR_SECRET_KEY` (in `.env` or your service manager,
   not in the data folder) to keep the key apart from the data.
 - **Keep the key.** If `secret.key` is deleted or `DOCKRADAR_SECRET_KEY`
-  changes, saved secrets can't be decrypted. DockRadar logs a warning, treats
-  them as not set, and you need to enter them again. Include `secret.key` in
-  backups of the data folder.
+  changes, saved secrets can't be decrypted. DockRadar logs a warning and leaves
+  them unused, but keeps the encrypted values in the files: restore the key and
+  restart to get them back, or enter them again. Include `secret.key` in backups
+  of the data folder.
+- **An unreadable API key locks the API** rather than opening it: requests are
+  refused until you restore the key or set `API_KEY` in the environment, and
+  restart.
 
 ## Update Limitations
 

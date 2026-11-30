@@ -87,6 +87,10 @@ def _load_or_create_key_file(path: Path) -> bytes:
     return key
 
 
+class SecretKeyError(OSError):
+    """The encryption key can't be read, so nothing can be saved with it."""
+
+
 class SecretBox:
     """Encrypts / decrypts stored secrets with the data folder's key."""
 
@@ -99,14 +103,22 @@ class SecretBox:
     def key_source(self) -> str:
         return "env" if os.environ.get(KEY_ENV, "").strip() else "file"
 
-    def _get(self) -> Fernet:
+    def _get(self, create: bool) -> Fernet:
+        """The cipher. A missing key file is only created when encrypting:
+        making a new key can't help decrypt anything."""
         with self._lock:
             if self._fernet is None:
                 env = os.environ.get(KEY_ENV, "")
                 if env.strip():
                     key = _key_from_env(env)
                 else:
-                    key = _load_or_create_key_file(self._data_dir / KEY_FILENAME)
+                    path = self._data_dir / KEY_FILENAME
+                    if not create and not path.is_file():
+                        raise SecretKeyError(f"{path} is missing")
+                    try:
+                        key = _load_or_create_key_file(path)
+                    except (ValueError, OSError) as exc:
+                        raise SecretKeyError(f"Can't use the encryption key {path}: {exc}") from exc
                 self._fernet = Fernet(key)
             return self._fernet
 
@@ -114,15 +126,15 @@ class SecretBox:
         """Encrypt a secret. Empty values stay empty (nothing to hide)."""
         if not value or is_encrypted(value):
             return value
-        return PREFIX + self._get().encrypt(value.encode("utf-8")).decode("ascii")
+        return PREFIX + self._get(create=True).encrypt(value.encode("utf-8")).decode("ascii")
 
     def decrypt(self, value: str) -> str:
         """Decrypt a stored value; plain-text (legacy) values pass through."""
         if not is_encrypted(value):
             return value
         try:
-            return self._get().decrypt(value[len(PREFIX):].encode("ascii")).decode("utf-8")
-        except (InvalidToken, ValueError, UnicodeError) as exc:
+            return self._get(create=False).decrypt(value[len(PREFIX):].encode("ascii")).decode("utf-8")
+        except (InvalidToken, ValueError, OSError) as exc:
             raise SecretDecryptError(
                 "can't be decrypted - the encryption key changed or was lost "
                 f"(set {KEY_ENV} back, or restore {KEY_FILENAME}, or enter it again)"
