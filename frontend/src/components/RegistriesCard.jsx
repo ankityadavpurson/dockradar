@@ -14,7 +14,8 @@ import Trash2Icon from 'xedonium/icons/Trash2'
 import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
-import { registriesApi } from '../api/client'
+import { registriesApi, registryHostOf } from '../api/client'
+import ConfirmDialog from './ConfirmDialog'
 
 const HINTS = {
   'ghcr.io': <>Username: your GitHub username. Token: a <strong>classic</strong> personal access token with only the <code>read:packages</code> scope (fine-grained tokens don’t work with GHCR).</>,
@@ -22,21 +23,27 @@ const HINTS = {
 }
 const DEFAULT_HINT = <>Use a read-only token where the registry offers one.</>
 
-const EMPTY_FORM = { host: '', username: '', password: '', image: '', editing: false }
+const EMPTY_FORM = { host: '', username: '', password: '', image: '', editing: false, needsToken: false }
 
 /**
  * Settings → Registries: credentials used to check and pull private images.
  * Saved straight away (separately from the settings save bar). Passwords are
  * never sent back by the server.
  */
-export default function RegistriesCard({ prefill, notify, onSaved }) {
+export default function RegistriesCard({ prefill, notify, onSaved, containers = [] }) {
   const [list, setList] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [form, setForm] = useState(null)          // null = closed
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(null)          // 'save' | 'test' | host being removed
   const [testResult, setTestResult] = useState(null)
+  const [confirmRemove, setConfirmRemove] = useState(null)   // saved entry waiting on "Remove?"
   const cardRef = useRef(null)
+
+  // Containers whose images come from the registry about to lose its credentials.
+  const affected = confirmRemove
+    ? containers.filter(c => registryHostOf(c.repository) === confirmRemove.host)
+    : []
 
   const load = useCallback(async () => {
     setLoadError(null)
@@ -59,6 +66,7 @@ export default function RegistriesCard({ prefill, notify, onSaved }) {
       username: existing?.username ?? '',
       image: prefill.image ?? '',
       editing: !!existing,
+      needsToken: !!existing?.locked,
     })
     cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [prefill, list === null]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -154,14 +162,18 @@ export default function RegistriesCard({ prefill, notify, onSaved }) {
             <Flex key={r.host} align="center" wrap gap={3} className="px-5 py-3">
               <div className="min-w-0 flex-1">
                 <div className="break-all font-mono text-[13px] text-app-strong">{r.host}</div>
-                <div className="break-all text-xs text-app-muted">Signed in as {r.username}</div>
+                <div className="break-all text-xs text-app-muted">
+                  {r.locked
+                    ? <span className="text-red-600 dark:text-red-400">Saved token for {r.username} can’t be decrypted - restore the encryption key and restart, or enter the token again.</span>
+                    : <>Signed in as {r.username}</>}
+                </div>
               </div>
               <Button variant="flat" className="!px-2 !py-1"
-                onClick={() => openForm({ ...EMPTY_FORM, host: r.host, username: r.username, editing: true })}>
+                onClick={() => openForm({ ...EMPTY_FORM, host: r.host, username: r.username, editing: true, needsToken: r.locked })}>
                 <PencilIcon className="h-3.5 w-3.5 shrink-0" /> Edit
               </Button>
               <Button variant="flat" className="!px-2 !py-1" disabled={busy === r.host}
-                onClick={() => remove(r.host)} aria-label={`Remove credentials for ${r.host}`}>
+                onClick={() => setConfirmRemove(r)} aria-label={`Remove credentials for ${r.host}`}>
                 <Trash2Icon className="h-3.5 w-3.5 shrink-0" /> {busy === r.host ? 'Removing…' : 'Remove'}
               </Button>
             </Flex>
@@ -181,7 +193,7 @@ export default function RegistriesCard({ prefill, notify, onSaved }) {
                 </Field>
                 <Field id="reg-pass" label="Password or access token" error={errors.password}>
                   <PasswordInput id="reg-pass" value={form.password} onChange={v => setField('password', v)}
-                    placeholder={form.editing ? '•••••••• saved - type to replace' : ''}
+                    placeholder={form.editing && !form.needsToken ? '•••••••• saved - type to replace' : ''}
                     autoComplete="new-password" aria-invalid={!!errors.password} />
                 </Field>
                 <Field id="reg-image" label="Test with image (optional)">
@@ -198,10 +210,10 @@ export default function RegistriesCard({ prefill, notify, onSaved }) {
               )}
 
               <Flex align="center" wrap gap={2}>
-                <Button onClick={save} disabled={!!busy || !form.host.trim() || !form.username.trim() || (!form.editing && !form.password)}>
+                <Button onClick={save} disabled={!!busy || !form.host.trim() || !form.username.trim() || ((!form.editing || form.needsToken) && !form.password)}>
                   <SaveIcon className="h-4 w-4 shrink-0" /> {busy === 'save' ? 'Saving…' : 'Save'}
                 </Button>
-                <Button variant="secondary" onClick={test} disabled={!!busy || !form.host.trim() || !form.username.trim() || (!form.editing && !form.password)}>
+                <Button variant="secondary" onClick={test} disabled={!!busy || !form.host.trim() || !form.username.trim() || ((!form.editing || form.needsToken) && !form.password)}>
                   <PlugZapIcon className="h-4 w-4 shrink-0" /> {busy === 'test' ? 'Testing…' : 'Test'}
                 </Button>
                 <Button variant="flat" onClick={() => setForm(null)} disabled={busy === 'save'}>Cancel</Button>
@@ -216,6 +228,36 @@ export default function RegistriesCard({ prefill, notify, onSaved }) {
           )}
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={!!confirmRemove}
+        title={`Remove credentials for ${confirmRemove?.host}?`}
+        message={confirmRemove
+          ? `The saved username (${confirmRemove.username}) and token for ${confirmRemove.host} will be deleted from DockRadar. This can't be undone - you'd have to enter the token again.`
+          : ''}
+        confirmLabel="Remove"
+        danger
+        onConfirm={() => { const host = confirmRemove.host; setConfirmRemove(null); remove(host) }}
+        onCancel={() => setConfirmRemove(null)}
+      >
+        {confirmRemove && (
+          <Alert tone="warning" className="mt-3" title="Private images will stop working">
+            {affected.length > 0 ? (
+              <span className="break-words">
+                {affected.length === 1 ? 'This container uses' : `These ${affected.length} containers use`}{' '}
+                {confirmRemove.host}: <span className="font-mono">{affected.map(c => c.name).join(', ')}</span>.
+                If {affected.length === 1 ? 'its image is' : 'their images are'} private, scans will show an
+                error and updates won’t be able to pull until you add credentials again.
+              </span>
+            ) : (
+              <span className="break-words">
+                No current container uses {confirmRemove.host}, but any private image from it
+                won’t be checked or pulled without these credentials.
+              </span>
+            )}
+          </Alert>
+        )}
+      </ConfirmDialog>
     </div>
   )
 }

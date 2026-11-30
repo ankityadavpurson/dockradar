@@ -118,7 +118,120 @@ class TestSettingsEncryption:
         assert cfg.SCAN_INTERVAL_HOURS == 3             # the rest still loads
 
 
+    def test_unreadable_secret_survives_unrelated_saves(self, cfg, tmp_path):
+        path = tmp_path / "settings.json"
+        foreign = SecretBox(tmp_path / "other").encrypt("lost")
+        path.write_text(json.dumps({"SMTP_PASSWORD": foreign}))
+        store = SettingsStore(cfg, path)
+        store.load()
+        store.update({"SCAN_INTERVAL_HOURS": 3})
+        assert json.loads(path.read_text()) == {"SMTP_PASSWORD": foreign, "SCAN_INTERVAL_HOURS": 3}
+        store.update({"SMTP_PASSWORD": "new"})
+        assert json.loads(path.read_text())["SMTP_PASSWORD"] != foreign
+        assert cfg.SMTP_PASSWORD == "new"
+
+    @pytest.mark.parametrize("change", [{"values": {"SMTP_PASSWORD": ""}}, {"reset": ["SMTP_PASSWORD"]}])
+    def test_unreadable_secret_can_be_cleared(self, cfg, tmp_path, change):
+        path = tmp_path / "settings.json"
+        path.write_text(json.dumps({"SMTP_PASSWORD": SecretBox(tmp_path / "other").encrypt("lost")}))
+        store = SettingsStore(cfg, path)
+        store.load()
+        store.update(**change)
+        assert json.loads(path.read_text()) == {}
+
+    def test_failed_save_keeps_unreadable_secret(self, cfg, tmp_path, monkeypatch):
+        path = tmp_path / "settings.json"
+        foreign = SecretBox(tmp_path / "other").encrypt("lost")
+        path.write_text(json.dumps({"SMTP_PASSWORD": foreign}))
+        store = SettingsStore(cfg, path)
+        store.load()
+        with monkeypatch.context() as m:
+            m.setattr(store._box, "encrypt", lambda v: (_ for _ in ()).throw(OSError("disk")))
+            with pytest.raises(OSError):
+                store.update({"SMTP_PASSWORD": "new"})
+        store.update({"SCAN_INTERVAL_HOURS": 3})
+        assert json.loads(path.read_text())["SMTP_PASSWORD"] == foreign
+
+    def test_unreadable_api_key_fails_closed(self, cfg, tmp_path):
+        path = tmp_path / "settings.json"
+        path.write_text(json.dumps({"API_KEY": SecretBox(tmp_path / "other").encrypt("abcdefgh12")}))
+        store = SettingsStore(cfg, path)
+        store.load()
+        assert cfg.API_KEY and cfg.API_KEY != "abcdefgh12"
+        store.update({"SCAN_INTERVAL_HOURS": 3})
+        assert cfg.API_KEY                              # still closed after a save
+
+    def test_unreadable_api_key_falls_back_to_env(self, cfg, tmp_path):
+        cfg.API_KEY = "from-the-env"
+        path = tmp_path / "settings.json"
+        path.write_text(json.dumps({"API_KEY": SecretBox(tmp_path / "other").encrypt("abcdefgh12")}))
+        SettingsStore(cfg, path).load()
+        assert cfg.API_KEY == "from-the-env"
+
+    def test_corrupt_key_file_is_not_fatal_or_overwritten(self, cfg, tmp_path):
+        (tmp_path / "secret.key").write_text("garbage")
+        path = tmp_path / "settings.json"
+        foreign = SecretBox(tmp_path / "other").encrypt("lost")
+        path.write_text(json.dumps({"SMTP_PASSWORD": foreign}))
+        store = SettingsStore(cfg, path)
+        store.load()
+        with pytest.raises(OSError):                    # the API reports this
+            store.update({"SMTP_PASSWORD": "new"})
+        assert json.loads(path.read_text()) == {"SMTP_PASSWORD": foreign}
+        assert (tmp_path / "secret.key").read_text() == "garbage"
+
+
 class TestRegistryEncryption:
+    def test_unreadable_entry_survives_saves(self, tmp_path):
+        path = tmp_path / "registries.json"
+        foreign = SecretBox(tmp_path / "other").encrypt("lost")
+        path.write_text(json.dumps({"ghcr.io": {"username": "u", "password": foreign}}))
+        store = RegistryCredentialStore(path)
+        store.load()
+        store.upsert("docker.io", "d", "x")
+        store.delete("docker.io")
+        assert json.loads(path.read_text()) == {"ghcr.io": {"username": "u", "password": foreign}}
+        assert store.list() == [
+            {"host": "ghcr.io", "username": "u", "has_password": False, "locked": True}]
+        with pytest.raises(ValueError):
+            store.upsert("ghcr.io", "u", "")           # nothing usable to keep
+        # Entering it again, or removing it, is the only thing that replaces it.
+        store.upsert("ghcr.io", "u", "new")
+        assert store.get("ghcr.io") == ("u", "new")
+        assert store.list()[0]["locked"] is False
+
+    def test_unreadable_entry_survives_migration_and_can_be_removed(self, tmp_path):
+        path = tmp_path / "registries.json"
+        foreign = SecretBox(tmp_path / "other").encrypt("lost")
+        path.write_text(json.dumps({
+            "ghcr.io": {"username": "u", "password": foreign},
+            "docker.io": {"username": "d", "password": "plain"},
+        }))
+        store = RegistryCredentialStore(path)
+        store.load()
+        assert json.loads(path.read_text())["ghcr.io"]["password"] == foreign
+        assert store.delete("ghcr.io") is True
+        assert "ghcr.io" not in json.loads(path.read_text())
+
+    def test_restoring_the_key_recovers_the_token(self, tmp_path, monkeypatch):
+        path = tmp_path / "registries.json"
+        first = RegistryCredentialStore(path)
+        first.upsert("ghcr.io", "u", "tok")
+        key = (tmp_path / "secret.key").read_bytes()
+
+        (tmp_path / "secret.key").unlink()
+        monkeypatch.setattr(secrets, "_boxes", {})
+        lost = RegistryCredentialStore(path)
+        lost.load()
+        assert not (tmp_path / "secret.key").exists()   # reading makes no new key
+        lost.upsert("docker.io", "d", "x")              # saving does
+
+        (tmp_path / "secret.key").write_bytes(key)
+        monkeypatch.setattr(secrets, "_boxes", {})
+        back = RegistryCredentialStore(path)
+        back.load()
+        assert back.get("ghcr.io") == ("u", "tok")
+
     def test_password_encrypted_in_file(self, tmp_path):
         store = RegistryCredentialStore(tmp_path / "registries.json")
         store.load()

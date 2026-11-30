@@ -23,6 +23,7 @@ import Modal from './components/Modal'
 import ProgressLog from './components/ProgressLog'
 import RemoveContainerDialog from './components/RemoveContainerDialog'
 import SettingsPage from './components/SettingsPage'
+import StatusLegend from './components/StatusLegend'
 import Toast from './components/Toast'
 import Toolbar from './components/Toolbar'
 import { useContainers } from './hooks/useContainers'
@@ -171,6 +172,7 @@ const App = () => {
             onDirtyChange={setSettingsDirty}
             registryPrefill={registryPrefill}
             onCredentialsSaved={scanRegistry}
+            containers={containers}
           />
         </Container>
       ) : (
@@ -225,9 +227,12 @@ const App = () => {
           padded={false}
           className="overflow-hidden"
           actions={
-            <span className="text-xs tabular-nums text-app-muted">
-              {visible.length} of {containers.length}
-            </span>
+            <Flex align="center" gap={2}>
+              <span className="text-xs tabular-nums text-app-muted">
+                {visible.length} of {containers.length}
+              </span>
+              <StatusLegend />
+            </Flex>
           }
         >
 

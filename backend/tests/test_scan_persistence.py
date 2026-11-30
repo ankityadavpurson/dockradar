@@ -108,8 +108,8 @@ def test_scan_one_updates_status_and_skips_cache(scan_client, monkeypatch):
 
     def fake_latest(repo, tag, digest):
         checked.append(repo)
-        return "2.0", "update_available", None
-    monkeypatch.setattr(routes.registry_svc, "get_latest_tag", fake_latest)
+        return "2.0", "update_available", None, False
+    monkeypatch.setattr(routes.registry_svc, "check_image", fake_latest)
 
     r = scan_client.post("/api/containers/filebrowser/scan")
     assert r.status_code == 200
@@ -131,3 +131,15 @@ def test_scan_one_refused_while_busy(scan_client, monkeypatch):
     routes.api_state.containers = [_c("id1", "web")]
     monkeypatch.setattr(routes.api_state, "scanning", True)
     assert scan_client.post("/api/containers/web/scan").status_code == 409
+
+
+def test_digest_verified_roundtrips_and_defaults_false(scan_env, monkeypatch):
+    c = _c("id1", "web", status="up_to_date")
+    c.digest_verified = True
+    routes.api_state.containers = [c, _c("id2", "db", status="up_to_date")]
+    routes._save_scan_results()
+    monkeypatch.setattr(routes.docker_svc, "get_all_containers",
+                        lambda: [_c("id1", "web"), _c("id2", "db")])
+    routes._restore_scan_state()
+    assert [routes.ContainerOut.from_info(x).digest_verified
+            for x in routes.api_state.containers] == [True, False]

@@ -23,14 +23,17 @@ const STATUS_CFG = {
   unknown:          { label: 'Unknown',          color: 'secondary' },
 }
 
-const DOCKER_DOT = {
+export const DOCKER_DOT = {
   running: 'bg-emerald-500',
   exited:  'bg-red-500',
   paused:  'bg-amber-500',
   created: 'bg-app-muted',
   dead:    'bg-app-border',
 }
-const DEFAULT_DOT = 'bg-app-border'
+export const DEFAULT_DOT = 'bg-app-border'
+
+/** Look of a row whose container isn't running. */
+export const DIMMED_STYLE = { filter: 'saturate(0.4) opacity(0.7)' }
 
 function shortDigest(digest) {
   if (!digest) return null
@@ -68,8 +71,8 @@ function TagLabel({ container: c }) {
   )
 }
 
-function VersionCheckCell({ container }) {
-  const { tag, latest_tag, update_status, local_digest } = container
+export function VersionCheckCell({ container }) {
+  const { tag, latest_tag, update_status, local_digest, digest_verified } = container
   const tagsMatch = !latest_tag || latest_tag === tag || latest_tag === 'unknown'
 
   if (update_status === 'unknown' || update_status === 'error') {
@@ -92,15 +95,16 @@ function VersionCheckCell({ container }) {
   }
 
   // Fully verified: tag and digest both match upstream.
-  if (local_digest) {
+  if (digest_verified) {
     return <Pill color="success" title={`Tag and digest match upstream\n${local_digest}`}>
       <ShieldCheckIcon className="h-3 w-3 shrink-0" />Verified
     </Pill>
   }
 
-  // Tag matches but there was no digest to verify image content with.
+  // Tag matches, but the image content wasn't verified: no local digest, or
+  // the registry's digest couldn't be fetched.
   return <Pill color="secondary"
-    title="Tag matches upstream; no digest available to verify image content">
+    title="Tag matches upstream, but the image digest couldn't be compared">
     <TagIcon className="h-3 w-3 shrink-0" />Tag match
   </Pill>
 }
@@ -186,13 +190,13 @@ function ContainerCard({
   )
 }
 
-function StoppedBadge({ status }) {
+export function StoppedBadge({ status }) {
   if (status === 'running') return null
   const color = status === 'exited' ? 'danger' : status === 'paused' ? 'warning' : 'secondary'
   return <Pill color={color} className="shrink-0 capitalize">{status}</Pill>
 }
 
-function StatusPill({ status, errorMessage, onShowError }) {
+export function StatusPill({ status, errorMessage, onShowError }) {
   const s = STATUS_CFG[status] ?? STATUS_CFG.unknown
   // On error, the pill becomes a button that opens a dialog with the scan
   // reason (adds click + keyboard activation).
@@ -215,7 +219,7 @@ function StatusPill({ status, errorMessage, onShowError }) {
 }
 
 /** Shown in a row whose image is currently being pulled + recreated. */
-function UpdatingPill() {
+export function UpdatingPill() {
   return (
     <Pill color="warning">
       <Loader variant="spinner" size='sm' />
@@ -262,7 +266,7 @@ export default function ContainerTable({
 
   // Stopped containers are dimmed (the grid has no per-row class, so each cell does it).
   const dim = (c, node) => (
-    <div style={{ filter: c.status === 'running' ? undefined : 'saturate(0.4) opacity(0.7)' }}>{node}</div>
+    <div style={c.status === 'running' ? undefined : DIMMED_STYLE}>{node}</div>
   )
 
   const columns = [

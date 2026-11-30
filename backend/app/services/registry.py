@@ -132,13 +132,25 @@ class RegistryService:
         When current_tag is 'latest', local_digest is used to detect real
         upstream changes even when the tag name itself hasn't changed.
         """
-        cache_key = f"{repository}:{current_tag}"
+        return self.check_image(repository, current_tag, local_digest)[:3]
+
+    def check_image(self, repository: str, current_tag: str,
+                    local_digest: Optional[str] = None) -> tuple[str, str, Optional[str], bool]:
+        """get_latest_tag plus whether the local digest was actually compared
+        with the registry's and matched. False when the registry's digest
+        couldn't be fetched, even though the status may be 'up_to_date'."""
+        # The digest is part of the key: containers on the same tag can run
+        # different images, so one's result says nothing about the other's.
+        cache_key = f"{repository}:{current_tag}@{local_digest or ''}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             logger.debug("Cache hit for %s", cache_key)
             return cached
 
-        result = self._fetch_latest_tag(repository, current_tag, local_digest)
+        self._local.digest_verified = False
+        latest_tag, status, error = self._fetch_latest_tag(repository, current_tag, local_digest)
+        verified = status == "up_to_date" and self._local.digest_verified
+        result = (latest_tag, status, error, verified)
         self._cache.set(cache_key, result)
         return result
 
@@ -230,6 +242,7 @@ class RegistryService:
             if latest_tag == "latest" and local_digest:
                 remote_digest = self._get_remote_digest_dockerhub(image_path, "latest")
                 if remote_digest and remote_digest == local_digest:
+                    self._local.digest_verified = True
                     logger.info(
                         "%s: running %s which matches latest digest - up to date",
                         repo, current_tag,
@@ -250,6 +263,7 @@ class RegistryService:
                     )
                     return current_tag, "update_available"
                 else:
+                    self._local.digest_verified = True
                     logger.info("%s:%s tag and digest both match - fully up to date", repo, current_tag)
                     return current_tag, "up_to_date"
             # Digest fetch failed - trust the tag match
@@ -323,6 +337,7 @@ class RegistryService:
                 if latest_tag == "latest" and local_digest:
                     remote_digest = self._get_remote_digest_v2(registry, name, "latest")
                     if remote_digest and remote_digest == local_digest:
+                        self._local.digest_verified = True
                         logger.info(
                             "%s/%s: %s matches latest digest - up to date",
                             registry, name, current_tag,
@@ -340,6 +355,7 @@ class RegistryService:
                             registry, name, current_tag,
                         )
                         return current_tag, "update_available"
+                    self._local.digest_verified = True
                     return current_tag, "up_to_date"
 
             return current_tag, "up_to_date"
@@ -360,6 +376,7 @@ class RegistryService:
                         registry, name, current_tag,
                     )
                     return current_tag, "update_available"
+                self._local.digest_verified = True
                 logger.info("%s/%s:%s digest matches - up to date", registry, name, current_tag)
                 return current_tag, "up_to_date"
 

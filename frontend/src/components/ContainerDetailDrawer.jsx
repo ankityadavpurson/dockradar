@@ -214,10 +214,12 @@ export default function ContainerDetailDrawer({
     }),
     section('registry', <LockIcon {...ICON} className={`h-4 w-4 shrink-0 ${needsAuth ? 'text-red-500' : 'text-app-soft'}`} />, 'Registry', {
       preview: needsAuth ? `${registryHost} · sign-in needed`
+        : savedCreds?.locked ? `${registryHost} · token unreadable`
         : savedCreds ? `${registryHost} · signed in` : registryHost,
       content: (<>
         <KV k="registry" v={registryHost} />
         <KV k="sign-in" v={registries === null ? '…'
+          : savedCreds?.locked ? `saved token for ${savedCreds.username} can’t be decrypted`
           : savedCreds ? `credentials saved for ${savedCreds.username}` : 'no credentials saved'} />
         {needsAuth && (
           <Alert tone="danger" className="mt-1">
@@ -225,7 +227,9 @@ export default function ContainerDetailDrawer({
           </Alert>
         )}
         <HelperText className="leading-relaxed">
-          {savedCreds
+          {savedCreds?.locked
+            ? 'Restore the encryption key and restart DockRadar, or enter the token again.'
+            : savedCreds
             ? 'These credentials are used to check and pull this image.'
             : 'Private images need a username and access token for this registry to be checked and updated.'}
         </HelperText>

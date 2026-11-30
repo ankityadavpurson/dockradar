@@ -53,7 +53,7 @@ function randomKey() {
  * priority over the env file. Everything except the Server group applies
  * immediately on the backend - no restart.
  */
-export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onDirtyChange, registryPrefill, onCredentialsSaved }) {
+export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onDirtyChange, registryPrefill, onCredentialsSaved, containers }) {
   const [data, setData]       = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [drafts, setDrafts]   = useState({})        // key → new value (secret: string, or null = remove)
@@ -218,7 +218,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
         return (
           <Fragment key={group.id}>
           {/* Registries sit with the editable groups, above the read-only Server one. */}
-          {readOnly && <RegistriesCard prefill={registryPrefill} notify={notify} onSaved={onCredentialsSaved} />}
+          {readOnly && <RegistriesCard prefill={registryPrefill} notify={notify} onSaved={onCredentialsSaved} containers={containers} />}
           <Card
             title={<span className='font-bold text-lg'>{group.title}</span>}
             headingLevel={2}

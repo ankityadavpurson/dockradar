@@ -120,6 +120,9 @@ class ContainerOut(BaseModel):
     latest_tag: Optional[str] = None
     update_status: str
     local_digest: Optional[str] = None
+    # True only when the last check compared the local digest with the
+    # registry's and they matched - drives the "Verified" badge.
+    digest_verified: bool = False
     # Why the last scan couldn't determine status (only set when update_status is
     # 'error') - shown on hover over the Error pill in the UI.
     error_message: Optional[str] = None
@@ -161,6 +164,7 @@ class ContainerOut(BaseModel):
             update_status=c.update_status,
             local_digest=c.local_digest,
             error_message=c.error_message,
+            digest_verified=c.digest_verified,
             compose=compose,
         )
 
@@ -224,9 +228,9 @@ def _check_container(c: ContainerInfo):
     """Check one container against its registry, filling in its scan fields."""
     if c.tag.startswith("sha256:"):
         # Digest-pinned container - there is no tag to compare against.
-        c.latest_tag, c.update_status, c.error_message = None, "unknown", None
+        c.latest_tag, c.update_status, c.error_message, c.digest_verified = None, "unknown", None, False
         return
-    c.latest_tag, c.update_status, c.error_message = registry_svc.get_latest_tag(
+    c.latest_tag, c.update_status, c.error_message, c.digest_verified = registry_svc.check_image(
         c.repository, c.tag, c.local_digest
     )
 
@@ -254,6 +258,7 @@ def _scan_work():
                 except Exception as exc:
                     c.update_status = "error"
                     c.error_message = f"Check failed: {exc}"[:300]
+                    c.digest_verified = False
                     api_state.progress.append(
                         f"  [{done}/{len(containers)}] {c.name}: check failed ({exc})"
                     )
@@ -317,6 +322,7 @@ def _save_scan_results() -> None:
                     "latest_tag": c.latest_tag,
                     "update_status": c.update_status,
                     "error_message": c.error_message,
+                    "digest_verified": c.digest_verified,
                 }
                 for c in api_state.containers
             },
@@ -349,6 +355,7 @@ def _restore_scan_state() -> None:
             c.latest_tag = r.get("latest_tag")
             c.update_status = r.get("update_status", "unknown")
             c.error_message = r.get("error_message")
+            c.digest_verified = bool(r.get("digest_verified", False))
     api_state.containers = containers
     api_state.last_scan = saved.get("last_scan")
 
@@ -703,6 +710,7 @@ def scan_container(name: str):
     except Exception as exc:
         container.latest_tag, container.update_status = "unknown", "error"
         container.error_message = f"Check failed: {exc}"[:300]
+        container.digest_verified = False
     logger.info("[API] Scanned %s: %s", name, container.update_status)
 
     _save_scan_results()
@@ -762,10 +770,11 @@ def update_container(name: str):
 
         # Check registry for latest tag if not already done
         if not container.latest_tag or container.latest_tag == "unknown":
-            latest_tag, update_status, error_message = registry_svc.get_latest_tag(container.repository, container.tag, container.local_digest)
+            latest_tag, update_status, error_message, verified = registry_svc.check_image(container.repository, container.tag, container.local_digest)
             container.latest_tag    = latest_tag
             container.update_status = update_status
             container.error_message = error_message
+            container.digest_verified = verified
 
         messages: list[str] = []
 
