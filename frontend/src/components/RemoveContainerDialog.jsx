@@ -3,6 +3,8 @@ import Alert from 'xedonium/Alert'
 import Checkbox from 'xedonium/Checkbox'
 import { registriesApi, registryHostOf } from '../api/client'
 import ConfirmDialog from './ConfirmDialog'
+import BodyText from 'xedonium/BodyText'
+import Stack from 'xedonium/Stack'
 
 /**
  * "Remove container?" confirmation. When DockRadar has saved credentials for
@@ -40,28 +42,28 @@ export default function RemoveContainerDialog({ container, containers, onConfirm
     >
       {credsWillGo && (
         <Alert tone={removeCreds ? 'warning' : 'info'} className="mt-3" title="Registry credentials">
-          <div className="space-y-2">
-            <p className="break-words">
+          <Stack gap={2}>
+            <BodyText className="break-words !text-inherit">
               No other container uses <span className="font-mono">{host}</span>. You can also
               remove the saved credentials for it (signed in
               as <span className="font-mono">{saved.username}</span>).
-            </p>
+            </BodyText>
             <Checkbox checked={removeCreds} onChange={setRemoveCreds}
               label={`Also remove the credentials for ${host}`} />
             {removeCreds && (
-              <p className="break-words">
+              <BodyText className="break-words !text-inherit">
                 Images from {host} won’t be checked or pulled with them anymore - you’d have
                 to add them again in Settings → Registries.
-              </p>
+              </BodyText>
             )}
-          </div>
+          </Stack>
         </Alert>
       )}
       {saved && othersOnHost.length > 0 && (
-        <p className="mt-3 text-sm text-app-muted break-words">
+        <BodyText className="mt-3 break-words !text-app-muted">
           The saved credentials for <span className="font-mono">{host}</span> are kept - still used
           by {othersOnHost.map(c => c.name).join(', ')}.
-        </p>
+        </BodyText>
       )}
     </ConfirmDialog>
   )

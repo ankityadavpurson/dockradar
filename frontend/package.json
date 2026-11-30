@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "check:ui": "node check-ui.mjs",
+    "build": "node check-ui.mjs && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

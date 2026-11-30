@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Alert from 'xedonium/Alert'
 import Button from 'xedonium/Button'
 import Card from 'xedonium/Card'
@@ -16,12 +16,15 @@ import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
 import { registriesApi, registryHostOf } from '../api/client'
 import ConfirmDialog from './ConfirmDialog'
+import BodyText from 'xedonium/BodyText'
 
 const HINTS = {
   'ghcr.io': <>Username: your GitHub username. Token: a <strong>classic</strong> personal access token with only the <code>read:packages</code> scope (fine-grained tokens don’t work with GHCR).</>,
   'docker.io': <>Username: your Docker Hub username. Token: a Docker Hub access token with read access.</>,
 }
 const DEFAULT_HINT = <>Use a read-only token where the registry offers one.</>
+
+const CARD_ID = 'registries-card'
 
 const EMPTY_FORM = { host: '', username: '', password: '', image: '', editing: false, needsToken: false }
 
@@ -38,7 +41,6 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
   const [busy, setBusy] = useState(null)          // 'save' | 'test' | host being removed
   const [testResult, setTestResult] = useState(null)
   const [confirmRemove, setConfirmRemove] = useState(null)   // saved entry waiting on "Remove?"
-  const cardRef = useRef(null)
 
   // Containers whose images come from the registry about to lose its credentials.
   const affected = confirmRemove
@@ -68,7 +70,7 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
       editing: !!existing,
       needsToken: !!existing?.locked,
     })
-    cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.getElementById(CARD_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [prefill, list === null]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function openForm(values) {
@@ -137,7 +139,7 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
   const hint = HINTS[hostKey] ?? DEFAULT_HINT
 
   return (
-    <div ref={cardRef} className="scroll-mt-4">
+    <Stack gap={0} id={CARD_ID} className="scroll-mt-4">
       <Card
         title={<span className='font-bold text-lg'>Registries</span>}
         headingLevel={2}
@@ -145,29 +147,29 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
         className="overflow-hidden"
         subtitle="Sign in to private registries (ghcr.io, Docker Hub, self-hosted) so private images can be checked and pulled. Saved immediately."
       >
-        <div className="divide-y divide-app-border">
+        <Stack gap={0} className="divide-y divide-app-border">
           {loadError && (
-            <div className="px-5 py-4">
+            <Stack gap={0} className="px-5 py-4">
               <Alert tone="danger"><span className="break-words">Couldn’t load registries: {loadError}</span></Alert>
-            </div>
+            </Stack>
           )}
 
           {list?.length === 0 && !form && (
-            <div className="px-5 py-4 text-sm text-app-muted">
+            <BodyText as="div" className="px-5 py-4 !text-app-muted">
               No credentials saved. Public images don’t need any.
-            </div>
+            </BodyText>
           )}
 
           {list?.map(r => (
             <Flex key={r.host} align="center" wrap gap={3} className="px-5 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="break-all font-mono text-[13px] text-app-strong">{r.host}</div>
-                <div className="break-all text-xs text-app-muted">
+              <Stack gap={0} className="min-w-0 flex-1">
+                <BodyText as="div" className="break-all font-mono !text-[13px] !text-app-strong">{r.host}</BodyText>
+                <HelperText as="div" className="break-all">
                   {r.locked
                     ? <span className="text-red-600 dark:text-red-400">Saved token for {r.username} can’t be decrypted - restore the encryption key and restart, or enter the token again.</span>
                     : <>Signed in as {r.username}</>}
-                </div>
-              </div>
+                </HelperText>
+              </Stack>
               <Button variant="flat" className="!px-2 !py-1"
                 onClick={() => openForm({ ...EMPTY_FORM, host: r.host, username: r.username, editing: true, needsToken: r.locked })}>
                 <PencilIcon className="h-3.5 w-3.5 shrink-0" /> Edit
@@ -220,13 +222,13 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
               </Flex>
             </Stack>
           ) : list !== null && (
-            <div className="px-5 py-3">
+            <Stack gap={0} align="start" className="px-5 py-3">
               <Button variant="secondary" onClick={() => openForm({ ...EMPTY_FORM })}>
                 <PlusIcon className="h-4 w-4 shrink-0" /> Add registry
               </Button>
-            </div>
+            </Stack>
           )}
-        </div>
+        </Stack>
       </Card>
 
       <ConfirmDialog
@@ -258,7 +260,7 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
           </Alert>
         )}
       </ConfirmDialog>
-    </div>
+    </Stack>
   )
 }
 

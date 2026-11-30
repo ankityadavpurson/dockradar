@@ -10,6 +10,7 @@ import Stack from 'xedonium/Stack'
 import { composeApi } from '../api/client'
 import DiffView from './DiffView'
 import Modal from './Modal'
+import HelperText from 'xedonium/HelperText'
 
 // Fetches the compose diff from the server, shows the current vs proposed image,
 // highlights changed lines in the compose file, then saves + runs on confirm.
@@ -99,16 +100,16 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
               <code className="break-all bg-emerald-500/10 px-2 py-0.5 text-[13px] text-emerald-800 dark:text-emerald-300">{diff.latest_image}</code>
             </Flex>
             {!diff.has_change && (
-              <div className="mt-1 text-[13px] text-app-muted">
+              <HelperText as="div" className="mt-1 !text-[13px]">
                 ✓ Image tag is already up to date - <code>pull + up -d</code> will refresh the image without file changes.
-              </div>
+              </HelperText>
             )}
             {diff.has_change && diff.editable === false && (
-              <div className="mt-1 text-[13px] text-app-muted">
+              <HelperText as="div" className="mt-1 !text-[13px]">
                 DockRadar will update the <code>image:</code> tag to <code>{diff.latest_image}</code> in
                 the container’s own compose file (<code>{diff.filename}</code>), keeping a{' '}
                 <code>.bak</code> backup, then run <code>pull + up -d</code>.
-              </div>
+              </HelperText>
             )}
           </Stack>
         </Card>
@@ -145,7 +146,7 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
           ) : (
             diff.has_change
               ? <DiffView current={diff.current_content} proposed={content} />
-              : <div className="px-3 py-4 text-[13px] text-app-muted">No changes to the compose file.</div>
+              : <HelperText as="div" className="px-3 py-4 !text-[13px]">No changes to the compose file.</HelperText>
           )}
         </Card>
       </>)}

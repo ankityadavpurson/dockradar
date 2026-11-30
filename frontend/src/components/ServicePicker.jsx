@@ -1,5 +1,6 @@
 import Select from 'xedonium/Select'
 import Flex from 'xedonium/Flex'
+import Stack from 'xedonium/Stack'
 
 /**
  * Two linked selects: pick a stored compose file, then a service inside it.
@@ -13,7 +14,7 @@ export default function ServicePicker({ composeFiles, labels = {}, selectedFileI
 
   return (
     <Flex gap={2}>
-      <div className="min-w-0 flex-[3]">
+      <Stack gap={0} className="min-w-0 flex-[3]">
       <Select
         className="w-full"
         aria-label="Compose file"
@@ -22,8 +23,8 @@ export default function ServicePicker({ composeFiles, labels = {}, selectedFileI
         onChange={v => onChange(v, '')}
         options={composeFiles.map(f => ({ value: f.file_id, label: labels[f.file_id] ?? f.filename }))}
       />
-      </div>
-      <div className="min-w-0 flex-[2]">
+      </Stack>
+      <Stack gap={0} className="min-w-0 flex-[2]">
       <Select
         className="w-full"
         aria-label="Compose service"
@@ -33,7 +34,7 @@ export default function ServicePicker({ composeFiles, labels = {}, selectedFileI
         onChange={v => onChange(selectedFileId, v)}
         options={services.map(s => ({ value: s, label: s }))}
       />
-      </div>
+      </Stack>
     </Flex>
   )
 }

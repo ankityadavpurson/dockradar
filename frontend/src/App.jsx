@@ -27,6 +27,8 @@ import StatusLegend from './components/StatusLegend'
 import Toast from './components/Toast'
 import Toolbar from './components/Toolbar'
 import { useContainers } from './hooks/useContainers'
+import Loader from 'xedonium/Loader'
+import HelperText from 'xedonium/HelperText'
 
 const SETTINGS_HASH = '#/settings'
 const pageFromHash = () => (window.location.hash === SETTINGS_HASH ? 'settings' : 'home')
@@ -138,14 +140,14 @@ const App = () => {
   if (initialLoading) {
     return (
       <Stack align="center" justify="center" gap={4} className="min-h-screen text-sm text-app-muted">
-        <img src={radarLoader} alt="" className="h-28 w-28" />
-        <div>Connecting to DockRadar…</div>
+        <Loader variant="stacked" icon={radarLoader} iconMotion="none" label="Connecting to DockRadar…"
+          className="[&_img]:!h-28 [&_img]:!w-28" />
       </Stack>
     )
   }
 
   return (
-    <div className="min-h-screen">
+    <Stack gap={0} className="min-h-screen">
 
       {health && !health.docker_connected && (
         <Alert tone="danger" title="Docker unavailable.">
@@ -228,9 +230,9 @@ const App = () => {
           className="overflow-hidden"
           actions={
             <Flex align="center" gap={2}>
-              <span className="text-xs tabular-nums text-app-muted">
+              <HelperText as="span" className="tabular-nums">
                 {visible.length} of {containers.length}
-              </span>
+              </HelperText>
               <StatusLegend />
             </Flex>
           }
@@ -424,7 +426,7 @@ Not preserved: named volumes attached via --mount, extra networks, and advanced 
 
       {/* Toasts */}
       <Toast toasts={toasts} onDismiss={dismissToast} />
-    </div>
+    </Stack>
   )
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Button from 'xedonium/Button'
 import CloseIcon from 'xedonium/icons/Close'
 import MaximizeIcon from 'xedonium/icons/Maximize'
@@ -6,21 +6,19 @@ import MinimizeIcon from 'xedonium/icons/Minimize'
 import TerminalIcon from 'xedonium/icons/Terminal'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
+import LogViewer from 'xedonium/LogViewer'
+import StatusDot from './StatusDot'
 
 const ProgressLog = ({ messages, scanning, updating, visible = false, onDismiss }) => {
-  const endRef = useRef(null)
   const [open, setOpen] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const active = scanning || updating
+  const logs = useMemo(() => messages.map((message, id) => ({ id, message, level: levelOf(message) })), [messages])
 
   function close() {
     setOpen(false)
     setFullscreen(false)
   }
-
-  useEffect(() => {
-    if (active) endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, active])
 
   useEffect(() => {
     if (active || messages.length > 0) {
@@ -47,13 +45,13 @@ const ProgressLog = ({ messages, scanning, updating, visible = false, onDismiss 
           className="fixed bottom-4 right-4 z-[40] shadow-lg">
           <TerminalIcon className="h-3.5 w-3.5 shrink-0" />
           <span>{active ? (scanning ? 'Scanning…' : 'Updating…') : 'View log'}</span>
-          {active && <span className="h-1.5 w-1.5 animate-pulse_soft rounded-full bg-amber-500" />}
+          {active && <StatusDot color="warning" pulse />}
         </Button>
       )}
 
       {/* Non-modal: no backdrop - the page stays fully interactive. */}
       {open && (
-        <div
+        <Stack gap={0}
           role="complementary" aria-label="Progress log"
           className={`fixed right-0 top-0 h-full w-full border-l border-app-border bg-app-card shadow-2xl ${fullscreen
             ? 'z-[60] max-w-none border-l-0'
@@ -66,7 +64,7 @@ const ProgressLog = ({ messages, scanning, updating, visible = false, onDismiss 
                 <span className="text-sm font-semibold uppercase tracking-widest">
                   {scanning ? 'Scanning…' : updating ? 'Updating…' : 'Progress log'}
                 </span>
-                {active && <span className="ml-1 h-1.5 w-1.5 animate-pulse_soft rounded-full bg-amber-500" />}
+                {active && <StatusDot color="warning" pulse className="ml-1" />}
               </Flex>
 
               <Button variant="secondary" onClick={close} aria-label="Close progress log">
@@ -74,17 +72,10 @@ const ProgressLog = ({ messages, scanning, updating, visible = false, onDismiss 
               </Button>
             </Flex>
 
-            <div className="px-5 py-3 text-xs text-app-muted">
-              {messages.length} line{messages.length === 1 ? '' : 's'}
-            </div>
-
-            <div className="mx-4 mb-4 flex-1 overflow-y-auto border border-app-border bg-app-bg p-4 font-mono text-xs leading-relaxed"
-              role="log" aria-live="polite">
-              {messages.map((msg, i) => (
-                <div key={i} className={`mb-1 break-words ${getLineColor(msg)}`}>{msg}</div>
-              ))}
-              <div ref={endRef} />
-            </div>
+            {/* The panel has its own full-screen button, so the viewer's is off. */}
+            <LogViewer logs={logs} label="Progress" emptyText="Starting…" fullScreenButton={false}
+              fontSize={12} height="100%"
+              className="m-4 min-h-0 flex-1 [&>div:last-child]:flex-1" />
 
             <Flex align="center" justify="end" gap={3} className="border-t border-app-border px-5 py-4">
               <Button variant="secondary" onClick={() => setFullscreen(f => !f)}
@@ -98,18 +89,18 @@ const ProgressLog = ({ messages, scanning, updating, visible = false, onDismiss 
               </Button>
             </Flex>
           </Stack>
-        </div>
+        </Stack>
       )}
     </>
   )
 }
 
-function getLineColor(msg) {
-  if (msg.includes('✓') || msg.includes('complete') || msg.includes('up to date')) return 'text-emerald-600 dark:text-emerald-400'
-  if (msg.includes('✗') || msg.includes('failed') || msg.includes('error')) return 'text-red-600 dark:text-red-400'
-  if (msg.includes('⚠') || msg.includes('warn') || msg.includes('Pulling') || msg.includes('Updating')) return 'text-amber-600 dark:text-amber-400'
-  if (msg.includes('✅') || msg.includes('Scan complete')) return 'text-emerald-600 dark:text-emerald-400'
-  return 'text-app-text'
+function levelOf(msg) {
+  // Outcomes first: a finished line may also mention what it did.
+  if (msg.includes('✅') || msg.includes('✓') || msg.includes('up to date')) return 'info'
+  if (msg.includes('✗') || msg.includes('failed') || /\berror\b/.test(msg)) return 'error'
+  if (msg.includes('⚠') || msg.includes('warn')) return 'warn'
+  return 'info'
 }
 
 export default ProgressLog
