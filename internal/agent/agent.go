@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/ankityadavpurson/dockradar/internal/agent/compose"
@@ -95,4 +96,22 @@ func (x *Executor) ComposeUpdate(ctx context.Context, req protocol.ComposeUpdate
 		return protocol.ComposeUpdateResult{}, ErrReadOnly
 	}
 	return x.Compose.Update(ctx, req, progress), nil
+}
+
+// containerEvents are the Docker events that change the container list.
+var containerEvents = map[string]bool{
+	"create": true, "destroy": true, "start": true, "stop": true, "die": true, "rename": true,
+	"pause": true, "unpause": true, "update": true, "kill": true, "restart": true,
+}
+
+// Watch reports container changes from Docker's event stream until it
+// breaks. It calls changed once when the stream opens (anything may have
+// changed while it was down).
+func (x *Executor) Watch(ctx context.Context, changed func()) error {
+	return x.Engine.Events(ctx, changed, func(ev docker.Event) {
+		action, _, _ := strings.Cut(ev.Action, ":") // "exec_start: sh" etc.
+		if containerEvents[action] {
+			changed()
+		}
+	})
 }

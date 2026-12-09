@@ -215,6 +215,14 @@ func resolve(s *Store, key string, overrides map[string]any) any {
 	return s.fallback(key, overrides)
 }
 
+// Source tells where a setting's value comes from: "saved", "env" or
+// "default".
+func (s *Store) Source(key string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.source(key)
+}
+
 func (s *Store) source(key string) string {
 	if _, ok := s.overrides[key]; ok {
 		return "saved"

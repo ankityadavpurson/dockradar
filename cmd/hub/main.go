@@ -29,6 +29,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/composestore"
 	"github.com/ankityadavpurson/dockradar/internal/hub/core"
 	"github.com/ankityadavpurson/dockradar/internal/hub/creds"
+	"github.com/ankityadavpurson/dockradar/internal/hub/hubkey"
 	"github.com/ankityadavpurson/dockradar/internal/hub/notify"
 	"github.com/ankityadavpurson/dockradar/internal/hub/registry"
 	"github.com/ankityadavpurson/dockradar/internal/hub/secrets"
@@ -201,7 +202,11 @@ func run() error {
 	reg := registry.New(cr.Get, time.Duration(set.Int("REGISTRY_CACHE_TTL"))*time.Second, log)
 	cr.OnChange(reg.CredentialsChanged) // new credentials apply to the very next check
 
-	hosts := agents.NewManager(db, log)
+	hubKey, err := hubkey.Load(ctx, db, box, log)
+	if err != nil {
+		return fmt.Errorf("loading the hub signing key: %w", err)
+	}
+	hosts := agents.NewManager(db, hubKey, log)
 	if err := hosts.Load(ctx); err != nil {
 		return fmt.Errorf("loading hosts: %w", err)
 	}
@@ -231,6 +236,8 @@ func run() error {
 	if err := c.Restore(ctx); err != nil {
 		return fmt.Errorf("restoring state: %w", err)
 	}
+	hosts.SetEvents(agents.Events{Inventory: c.SetInventory, Online: c.HostOnline,
+		Offline: c.HostOffline, Removed: c.ForgetHost})
 
 	srv := &http.Server{
 		Addr: net.JoinHostPort(host, strconv.Itoa(port)),
@@ -259,6 +266,7 @@ func run() error {
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	hosts.Close() // agent sockets are hijacked: Shutdown doesn't wait for them
 	_ = srv.Shutdown(shutCtx)
 	done := make(chan struct{})
 	go func() { c.Stop(); close(done) }()

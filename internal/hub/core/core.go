@@ -101,6 +101,7 @@ type Core struct {
 	progress []string
 	snaps    map[string][]protocol.Container // by host id
 	snapAt   map[string]time.Time
+	pushed   map[string]bool // hosts whose agent pushes changes (no polling needed)
 	checks   map[checkKey]check
 	lastScan string
 	notified map[string]bool // "host\x00name\x00latest"
@@ -118,6 +119,7 @@ func New(d Deps) *Core {
 	n.updating = map[string]bool{}
 	n.snaps = map[string][]protocol.Container{}
 	n.snapAt = map[string]time.Time{}
+	n.pushed = map[string]bool{}
 	n.checks = map[checkKey]check{}
 	n.notified = map[string]bool{}
 	n.bg = func(f func()) {
@@ -304,6 +306,72 @@ func (c *Core) refreshHost(ctx context.Context, hostID string) error {
 	return nil
 }
 
+// SetInventory stores a container list an agent pushed.
+func (c *Core) SetInventory(hostID string, cs []protocol.Container) {
+	if _, _, ok := c.Hosts.Get(hostID); !ok {
+		return
+	}
+	c.mu.Lock()
+	c.snaps[hostID], c.snapAt[hostID], c.pushed[hostID] = cs, time.Now(), true
+	c.mu.Unlock()
+	c.saveSnapshot(context.Background(), hostID, cs)
+}
+
+// HostOnline runs when an agent connects: a scan brings its containers'
+// statuses up to date (registry results are cached, so this is cheap).
+func (c *Core) HostOnline(hostID string) {
+	c.bg(func() {
+		if c.beginScan() {
+			c.runScan()
+		}
+	})
+}
+
+// HostOffline stops trusting pushes from a host until it reconnects.
+func (c *Core) HostOffline(hostID string) {
+	c.mu.Lock()
+	delete(c.pushed, hostID)
+	c.mu.Unlock()
+}
+
+// ForgetHost drops a removed host's state (its rows are deleted with it).
+func (c *Core) ForgetHost(hostID string) {
+	c.mu.Lock()
+	delete(c.snaps, hostID)
+	delete(c.snapAt, hostID)
+	delete(c.pushed, hostID)
+	for k := range c.notified {
+		if strings.HasPrefix(k, hostID+"\x00") {
+			delete(c.notified, k)
+		}
+	}
+	c.mu.Unlock()
+}
+
+// label prefixes progress lines: [name], or [host/name] with several hosts.
+func (c *Core) label(hostName, name string) string {
+	if len(c.Hosts.Hosts()) > 1 {
+		return "[" + hostName + "/" + name + "] "
+	}
+	return "[" + name + "] "
+}
+
+// writable refuses changes on read-only hosts and offline ones.
+func (c *Core) writable(hostID string) *Error {
+	h, a, ok := c.Hosts.Get(hostID)
+	switch {
+	case !ok:
+		return errf(http.StatusNotFound, "Host '%s' not found.", hostID)
+	case a == nil:
+		return errf(http.StatusServiceUnavailable, "Host '%s' is offline.", h.Name)
+	case h.ReadOnly:
+		return errf(http.StatusForbidden, "Host '%s' is read-only - turn read-only off in Settings → Hosts to change its containers.", h.Name)
+	case h.Info.ReadOnly:
+		return errf(http.StatusForbidden, "Host '%s' runs a read-only agent (AGENT_READONLY) - it can't change containers.", h.Name)
+	}
+	return nil
+}
+
 // refreshAll refreshes every online host (stale ones only when maxAge > 0).
 func (c *Core) refreshAll(ctx context.Context, maxAge time.Duration) {
 	c.refreshMu.Lock()
@@ -314,7 +382,7 @@ func (c *Core) refreshAll(ctx context.Context, maxAge time.Duration) {
 			continue
 		}
 		c.mu.Lock()
-		fresh := maxAge > 0 && time.Since(c.snapAt[h.ID]) < maxAge
+		fresh := maxAge > 0 && (c.pushed[h.ID] || time.Since(c.snapAt[h.ID]) < maxAge)
 		c.mu.Unlock()
 		if fresh {
 			continue

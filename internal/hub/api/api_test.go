@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -165,8 +166,11 @@ func ctr(id, name, image, digest string) protocol.Container {
 
 // ── harness ─────────────────────────────────────────────────────────────────
 
+var testHubKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+
 type hub struct {
 	t     *testing.T
+	hosts *agents.Manager
 	srv   *httptest.Server
 	core  *core.Core
 	agent *fakeAgent
@@ -199,7 +203,7 @@ func newHub(t *testing.T, env map[string]string, spa fstest.MapFS) *hub {
 	rs := fakeRegistry(t)
 	reg.HubAPI, reg.BaseURL = rs.URL+"/hub/v2", func(string) string { return rs.URL }
 	cr.OnChange(reg.CredentialsChanged)
-	hosts := agents.NewManager(db, log)
+	hosts := agents.NewManager(db, testHubKey, log)
 	fa := &fakeAgent{cs: []protocol.Container{
 		ctr("aaa", "web", "nginx:1.25", "sha256:n125"),
 		ctr("bbb", "cache", "redis:latest", "sha256:r-old"),
@@ -217,6 +221,9 @@ func newHub(t *testing.T, env map[string]string, spa fstest.MapFS) *hub {
 	if err := c.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
+	hosts.SetEvents(agents.Events{Inventory: c.SetInventory, Online: c.HostOnline,
+		Offline: c.HostOffline, Removed: c.ForgetHost})
+	hosts.PingInterval, hosts.PingTimeout = 200*time.Millisecond, time.Second
 	s := &Server{Core: c, Settings: set, Creds: cr, Compose: cs, Registry: reg, Mail: mail, Hosts: hosts,
 		Version: "14.0.0-test", Log: log}
 	if spa != nil {
@@ -225,7 +232,8 @@ func newHub(t *testing.T, env map[string]string, spa fstest.MapFS) *hub {
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	t.Cleanup(c.Wait)
-	return &hub{t: t, srv: srv, core: c, agent: fa, set: set, key: env["API_KEY"]}
+	t.Cleanup(hosts.Close)
+	return &hub{t: t, hosts: hosts, srv: srv, core: c, agent: fa, set: set, key: env["API_KEY"]}
 }
 
 type resp struct {

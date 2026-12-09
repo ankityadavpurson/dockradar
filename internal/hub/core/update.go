@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ankityadavpurson/dockradar/internal/agent"
@@ -70,6 +71,9 @@ func (c *Core) UpdateOne(ctx context.Context, name, hostID string) (UpdateResult
 			return UpdateResultOut{}, ferr
 		}
 		return UpdateResultOut{}, errf(http.StatusConflict, msgUpdateBusy)
+	}
+	if werr := c.writable(ct.HostID); werr != nil {
+		return UpdateResultOut{}, werr
 	}
 	if !c.beginUpdate(ct.HostID) {
 		return UpdateResultOut{}, errf(http.StatusConflict, msgUpdateBusy)
@@ -178,6 +182,11 @@ func (c *Core) UpdateSelected(ctx context.Context, ids, byName []string) (map[st
 		return nil, errf(http.StatusBadRequest, "No valid containers specified.")
 	}
 	hosts := hostsOf(targets)
+	for _, h := range hosts {
+		if werr := c.writable(h); werr != nil {
+			return nil, werr
+		}
+	}
 	if !c.beginUpdate(hosts...) {
 		return nil, errf(http.StatusConflict, msgUpdateBusy)
 	}
@@ -209,7 +218,12 @@ func uniq(xs []string) []string {
 // UpdateAll updates every container with an update available.
 func (c *Core) UpdateAll(ctx context.Context) (map[string]any, error) {
 	c.ensureFresh(ctx)
-	targets := c.outdated()
+	var targets []Container
+	for _, ct := range c.outdated() {
+		if c.writable(ct.HostID) == nil { // read-only hosts are only monitored
+			targets = append(targets, ct)
+		}
+	}
 	if c.busy() {
 		// v13 refuses while anything runs, even with nothing to update.
 		hosts := hostsOf(targets)
@@ -239,32 +253,48 @@ func (c *Core) UpdateAll(ctx context.Context) (map[string]any, error) {
 // has claimed the update flag of hosts.
 func (c *Core) runUpdates(targets []Container, hosts []string) {
 	ctx := context.Background()
-	func() {
-		defer c.endUpdate(hosts...)
-		c.clearProgress()
-		total := len(targets)
-		for i, ct := range targets {
-			prefix := "[" + ct.Name + "] "
-			c.Log.Info("updating container", "n", i+1, "of", total, "container", ct.Name, "host", ct.HostID)
-			c.say(prefix + fmt.Sprintf("Starting update %d/%d: %s", i+1, total, ct.Name))
-			a, err := c.Hosts.Agent(ct.HostID)
-			if err != nil {
-				c.say(prefix + "✗ " + agentErr(err).Error())
-				continue
+	c.clearProgress()
+	total := len(targets)
+	type job struct {
+		n  int
+		ct Container
+	}
+	byHost := map[string][]job{}
+	for i, ct := range targets {
+		byHost[ct.HostID] = append(byHost[ct.HostID], job{i + 1, ct})
+	}
+	// Hosts update in parallel; containers on one host one at a time.
+	var wg sync.WaitGroup
+	for _, h := range hosts {
+		wg.Add(1)
+		go func(hostID string, jobs []job) {
+			defer wg.Done()
+			defer c.endUpdate(hostID)
+			for _, j := range jobs {
+				ct := j.ct
+				prefix := c.label(ct.HostName, ct.Name)
+				c.Log.Info("updating container", "n", j.n, "of", total, "container", ct.Name, "host", ct.HostID)
+				c.say(prefix + fmt.Sprintf("Starting update %d/%d: %s", j.n, total, ct.Name))
+				a, err := c.Hosts.Agent(ct.HostID)
+				if err != nil {
+					c.say(prefix + "✗ " + agentErr(err).Error())
+					continue
+				}
+				res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository,
+					Tag: c.target(ct), Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) { c.say(prefix + msg) })
+				if err != nil {
+					c.say(prefix + "✗ " + agentErr(err).Error())
+				} else if !res.Success && res.Error != "" {
+					c.Log.Warn("update failed", "container", ct.Name, "host", ct.HostID, "error", res.Error)
+				}
 			}
-			res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository,
-				Tag: c.target(ct), Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) { c.say(prefix + msg) })
-			if err != nil {
-				c.say(prefix + "✗ " + agentErr(err).Error())
-			} else if !res.Success && res.Error != "" {
-				c.Log.Warn("update failed", "container", ct.Name, "error", res.Error)
-			}
-		}
-		// Drop stale cache entries so the rescan sees the new images.
-		for _, ct := range targets {
-			c.Registry.Invalidate(ct.Repository)
-		}
-	}()
+		}(h, byHost[h])
+	}
+	wg.Wait()
+	// Drop stale cache entries so the rescan sees the new images.
+	for _, ct := range targets {
+		c.Registry.Invalidate(ct.Repository)
+	}
 	if c.beginScan() {
 		c.runScan()
 	}
@@ -275,6 +305,9 @@ func (c *Core) Remove(ctx context.Context, name, hostID string) (map[string]any,
 	ct, ferr := c.findFresh(ctx, name, hostID)
 	if ferr != nil {
 		return nil, ferr
+	}
+	if werr := c.writable(ct.HostID); werr != nil {
+		return nil, werr
 	}
 	a, err := c.Hosts.Agent(ct.HostID)
 	if err != nil {
@@ -398,6 +431,9 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 	case hostID == "":
 		hostID = c.Hosts.DefaultID()
 	}
+	if werr := c.writable(hostID); werr != nil {
+		return nil, werr
+	}
 	if !c.beginUpdate(hostID) {
 		return nil, errf(http.StatusConflict, msgUpdateBusy)
 	}
@@ -432,7 +468,8 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 
 func (c *Core) runComposeUpdate(hostID string, req protocol.ComposeUpdateRequest, repo string) {
 	ctx := context.Background()
-	prefix := "[" + req.Name + "] "
+	h, _, _ := c.Hosts.Get(hostID)
+	prefix := c.label(h.Name, req.Name)
 	func() {
 		defer c.endUpdate(hostID)
 		c.clearProgress()

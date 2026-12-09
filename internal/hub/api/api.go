@@ -57,7 +57,7 @@ func (s *Server) Handler() http.Handler {
 		// The catch-all matches every method, so the mux never answers 405
 		// itself: look for a route with another method.
 		var allow []string
-		for _, m := range []string{"GET", "POST", "PUT", "DELETE"} {
+		for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			if m == r.Method {
 				continue
 			}

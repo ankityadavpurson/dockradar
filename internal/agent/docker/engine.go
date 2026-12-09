@@ -309,3 +309,37 @@ func demuxLogs(data []byte) string {
 
 // DockerHostFromEnv is DOCKER_HOST from the environment.
 func DockerHostFromEnv() string { return os.Getenv("DOCKER_HOST") }
+
+// Event is a Docker event (only the fields DockRadar uses).
+type Event struct {
+	Type   string `json:"Type"`
+	Action string `json:"Action"`
+	Actor  struct {
+		ID string `json:"ID"`
+	} `json:"Actor"`
+}
+
+// Events streams container events to fn until ctx ends or the stream
+// breaks. connected runs once the daemon has accepted the stream.
+func (e *Engine) Events(ctx context.Context, connected func(), fn func(Event)) error {
+	q := url.Values{"filters": {`{"type":["container"]}`}}
+	resp, err := e.do(ctx, http.MethodGet, "/events", q, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if connected != nil {
+		connected()
+	}
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var ev Event
+		if err := dec.Decode(&ev); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		fn(ev)
+	}
+}

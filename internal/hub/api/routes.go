@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/ankityadavpurson/dockradar/internal/hub/composestore"
@@ -32,6 +31,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /api/registries/test", s.testRegistry)
 
 	h("GET /api/hosts", s.listHosts)
+	h("POST /api/hosts", s.createHost)
+	h("PATCH /api/hosts/{id}", s.patchHost)
+	h("DELETE /api/hosts/{id}", s.deleteHost)
+	h("POST /api/hosts/{id}/rotate-token", s.rotateHostToken)
+	h("GET /api/agent/ws", s.Hosts.ServeWS)
 
 	h("GET /api/containers", s.listContainers)
 	h("GET /api/containers/{name}", s.getContainer)
@@ -206,25 +210,6 @@ func (s *Server) testRegistry(w http.ResponseWriter, r *http.Request) {
 	}
 	ok, msg := s.Registry.TestCredentials(r.Context(), *body.Host, username, password, deref(body.Image))
 	writeJSON(w, http.StatusOK, map[string]any{"success": ok, "message": msg})
-}
-
-// ── hosts ───────────────────────────────────────────────────────────────────
-
-func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
-	out := []map[string]any{}
-	for _, h := range s.Hosts.Hosts() {
-		var seen *string
-		if !h.LastSeen.IsZero() {
-			v := h.LastSeen.UTC().Format(time.RFC3339)
-			seen = &v
-		}
-		out = append(out, map[string]any{
-			"id": h.ID, "name": h.Name, "is_local": h.IsLocal, "readonly": h.ReadOnly, "online": h.Online,
-			"last_seen": seen, "agent_version": h.Info.AgentVersion, "docker_version": h.Info.DockerVersion,
-			"os_arch": h.Info.OSArch, "compose_cli": h.Info.ComposeCLI, "docker_connected": h.Info.DockerConnected,
-		})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
 }
 
 // ── containers ──────────────────────────────────────────────────────────────
