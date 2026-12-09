@@ -9,6 +9,8 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.0.0] - 2026-12-09
+
 DockRadar 14 is a rewrite of the backend in Go, and watches containers on any
 number of Docker hosts from one dashboard. Existing installs upgrade in place:
 see *Upgrading* below.
@@ -64,6 +66,7 @@ see *Upgrading* below.
   associations and sent notifications, and keeps the old files as `*.v13.bak`.
 - **Native:** re-run the install command. Configuration and data are kept and
   imported the same way.
+
 
 ## [13.25.1] - 2026-11-30
 
@@ -406,7 +409,8 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.1...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.0...HEAD
+[14.0.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.1...v14.0.0
 [13.25.1]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.0...v13.25.1
 [13.25.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.24.0...v13.25.0
 [13.24.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.23.0...v13.24.0
