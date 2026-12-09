@@ -65,6 +65,42 @@ see *Upgrading* below.
 - **Native:** re-run the install command. Configuration and data are kept and
   imported the same way.
 
+## [13.25.1] - 2026-11-30
+
+### Changed
+- render the whole UI with xedonium components
+
+## [13.25.0] - 2026-11-30
+
+### Added
+- add a color legend and confirm removing registry credentials
+
+### Fixed
+- keep undecryptable secrets, fail closed on a lost API key, verify digests
+
+## [13.24.0] - 2026-11-29
+
+### Added
+- encrypt stored secrets (registry tokens, SMTP password, API key)
+
+### Changed
+- add secret scan workflow (gitleaks + forbidden files check)
+
+## [13.23.0] - 2026-11-29
+
+### Added
+- support private registry images with saved credentials and single-image scans
+
+## [13.22.2] - 2026-11-25
+
+### Changed
+- improve Header component layout and responsiveness for stats display
+
+## [13.22.1] - 2026-11-21
+
+### Changed
+- update imports to use individual component paths from xedonium
+
 ## [13.22.0] - 2026-11-21
 
 ### Added
@@ -370,7 +406,13 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.1...HEAD
+[13.25.1]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.0...v13.25.1
+[13.25.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.24.0...v13.25.0
+[13.24.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.23.0...v13.24.0
+[13.23.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.2...v13.23.0
+[13.22.2]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.1...v13.22.2
+[13.22.1]: https://github.com/ankityadavpurson/dockradar/compare/v13.22.0...v13.22.1
 [13.22.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.21.2...v13.22.0
 [13.21.2]: https://github.com/ankityadavpurson/dockradar/compare/v13.21.1...v13.21.2
 [13.21.1]: https://github.com/ankityadavpurson/dockradar/compare/v13.21.0...v13.21.1
