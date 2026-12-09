@@ -185,6 +185,16 @@ jobs:
           short-description: Monitors Docker containers on one or many hosts for outdated images and updates them.
           readme-filepath: ./DOCKERHUB.md
 
+      - name: Update Docker Hub description (agent)
+        if: github.ref == 'refs/heads/main'
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ankityadavpurson/dockradar-agent
+          short-description: Connects a Docker host to a DockRadar hub, to monitor and update its containers.
+          readme-filepath: ./DOCKERHUB-AGENT.md
+
   # Cut the release: runs only on main, after the image is out. Pushing the
   # release commit and tag uses GITHUB_TOKEN, so it does not start another
   # pipeline run.
