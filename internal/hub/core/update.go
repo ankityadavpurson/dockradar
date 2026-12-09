@@ -1,0 +1,505 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/ankityadavpurson/dockradar/internal/agent"
+	"github.com/ankityadavpurson/dockradar/internal/composeedit"
+	"github.com/ankityadavpurson/dockradar/internal/hub/agents"
+	"github.com/ankityadavpurson/dockradar/internal/protocol"
+)
+
+// UpdateResultOut is POST /containers/{name}/update.
+type UpdateResultOut struct {
+	Container string          `json:"container"`
+	Success   bool            `json:"success"`
+	Steps     []protocol.Step `json:"steps"`
+	Error     *string         `json:"error"`
+}
+
+func agentErr(err error) *Error {
+	switch {
+	case errors.Is(err, agents.ErrOffline):
+		return errf(http.StatusServiceUnavailable, "The host's agent is offline.")
+	case errors.Is(err, agent.ErrReadOnly):
+		return errf(http.StatusForbidden, "%s", err.Error())
+	}
+	return errf(http.StatusBadGateway, "Agent error: %v", err)
+}
+
+// target is the image an update moves a container to.
+func (c *Core) target(ct Container) string {
+	ch, ok := c.checkOf(ct)
+	if ok && ch.latest != "" && ch.latest != "unknown" && !ct.pinnedByDigest() {
+		return ch.latest
+	}
+	return ct.Tag
+}
+
+// afterUpdate refreshes a host's list and checks the new image, so the
+// container shows its new status without waiting for a scan.
+func (c *Core) afterUpdate(ctx context.Context, hostID string, names ...string) {
+	if err := c.refreshHost(ctx, hostID); err != nil {
+		return
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	seen := map[checkKey]bool{}
+	for _, ct := range c.all() {
+		if ct.HostID == hostID && want[ct.Name] && !ct.pinnedByDigest() && !seen[ct.key()] {
+			seen[ct.key()] = true
+			c.checkImage(ctx, ct.key())
+		}
+	}
+}
+
+// UpdateOne pulls and recreates one container, blocking until done.
+func (c *Core) UpdateOne(ctx context.Context, name, hostID string) (UpdateResultOut, error) {
+	ct, ferr := c.findFresh(ctx, name, hostID)
+	if ferr != nil {
+		if !c.busy() {
+			return UpdateResultOut{}, ferr
+		}
+		return UpdateResultOut{}, errf(http.StatusConflict, msgUpdateBusy)
+	}
+	if !c.beginUpdate(ct.HostID) {
+		return UpdateResultOut{}, errf(http.StatusConflict, msgUpdateBusy)
+	}
+	defer c.endUpdate(ct.HostID)
+
+	a, err := c.Hosts.Agent(ct.HostID)
+	if err != nil {
+		return UpdateResultOut{}, agentErr(err)
+	}
+	if ch, ok := c.checkOf(ct); !ct.pinnedByDigest() && (!ok || ch.latest == "" || ch.latest == "unknown") {
+		c.checkImage(ctx, ct.key())
+	}
+	tag := c.target(ct)
+	res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository, Tag: tag,
+		Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) {
+		c.Log.Info("update", "container", name, "msg", msg)
+	})
+	if err != nil {
+		return UpdateResultOut{}, agentErr(err)
+	}
+	if res.Success {
+		c.Registry.Invalidate(ct.Repository)
+		c.afterUpdate(context.WithoutCancel(ctx), ct.HostID, ct.Name)
+	}
+	steps := res.Steps
+	if steps == nil {
+		steps = []protocol.Step{}
+	}
+	return UpdateResultOut{Container: res.Container, Success: res.Success, Steps: steps, Error: strPtr(res.Error)}, nil
+}
+
+// pyList formats names like Python's repr of a list of strings.
+func pyList(items []string) string {
+	q := make([]string, len(items))
+	for i, s := range items {
+		if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
+			q[i] = `"` + strings.ReplaceAll(s, `\`, `\\`) + `"`
+		} else {
+			q[i] = "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
+		}
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+func hostsOf(cs []Container) []string {
+	set := map[string]bool{}
+	var out []string
+	for _, ct := range cs {
+		if !set[ct.HostID] {
+			set[ct.HostID] = true
+			out = append(out, ct.HostID)
+		}
+	}
+	return out
+}
+
+func names(cs []Container) []string {
+	out := make([]string, len(cs))
+	for i, ct := range cs {
+		out[i] = ct.Name
+	}
+	return out
+}
+
+// UpdateSelected updates the given containers (by Docker id, or by name as
+// in v13) in the background.
+func (c *Core) UpdateSelected(ctx context.Context, ids, byName []string) (map[string]any, error) {
+	if !c.canUpdateAny() {
+		return nil, errf(http.StatusConflict, msgUpdateBusy)
+	}
+	c.ensureFresh(ctx)
+	all := c.all()
+	var targets []Container
+	var missing []string
+	if len(ids) > 0 {
+		byID := map[string]Container{}
+		for _, ct := range all {
+			byID[ct.ID] = ct
+		}
+		for _, id := range uniq(ids) {
+			if ct, ok := byID[id]; ok {
+				targets = append(targets, ct)
+			} else {
+				missing = append(missing, id)
+			}
+		}
+	} else {
+		byN := map[string][]Container{}
+		for _, ct := range all {
+			byN[ct.Name] = append(byN[ct.Name], ct)
+		}
+		for _, n := range uniq(byName) {
+			if m := byN[n]; len(m) > 0 {
+				targets = append(targets, m...)
+			} else {
+				missing = append(missing, n)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return nil, errf(http.StatusNotFound, "Containers not found in last scan: %s. Run /api/scan first.", pyList(missing))
+	}
+	if len(targets) == 0 {
+		return nil, errf(http.StatusBadRequest, "No valid containers specified.")
+	}
+	hosts := hostsOf(targets)
+	if !c.beginUpdate(hosts...) {
+		return nil, errf(http.StatusConflict, msgUpdateBusy)
+	}
+	c.bg(func() { c.runUpdates(targets, hosts) })
+	return map[string]any{
+		"message":    fmt.Sprintf("Update started for %d container(s).", len(targets)),
+		"containers": names(targets), "poll": "/api/scan/status",
+	}, nil
+}
+
+func (c *Core) canUpdateAny() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.scanning
+}
+
+func uniq(xs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range xs {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// UpdateAll updates every container with an update available.
+func (c *Core) UpdateAll(ctx context.Context) (map[string]any, error) {
+	c.ensureFresh(ctx)
+	targets := c.outdated()
+	if c.busy() {
+		// v13 refuses while anything runs, even with nothing to update.
+		hosts := hostsOf(targets)
+		if len(hosts) == 0 {
+			hosts = []string{agents.LocalID}
+		}
+		if !c.beginUpdate(hosts...) {
+			return nil, errf(http.StatusConflict, msgUpdateBusy)
+		}
+		c.endUpdate(hosts...)
+	}
+	if len(targets) == 0 {
+		return map[string]any{"message": "No outdated containers found. Run /api/scan first.", "containers": []string{}}, nil
+	}
+	hosts := hostsOf(targets)
+	if !c.beginUpdate(hosts...) {
+		return nil, errf(http.StatusConflict, msgUpdateBusy)
+	}
+	c.bg(func() { c.runUpdates(targets, hosts) })
+	return map[string]any{
+		"message":    fmt.Sprintf("Update started for %d outdated container(s).", len(targets)),
+		"containers": names(targets), "poll": "/api/scan/status",
+	}, nil
+}
+
+// runUpdates updates containers one at a time, then rescans. The caller
+// has claimed the update flag of hosts.
+func (c *Core) runUpdates(targets []Container, hosts []string) {
+	ctx := context.Background()
+	func() {
+		defer c.endUpdate(hosts...)
+		c.clearProgress()
+		total := len(targets)
+		for i, ct := range targets {
+			prefix := "[" + ct.Name + "] "
+			c.Log.Info("updating container", "n", i+1, "of", total, "container", ct.Name, "host", ct.HostID)
+			c.say(prefix + fmt.Sprintf("Starting update %d/%d: %s", i+1, total, ct.Name))
+			a, err := c.Hosts.Agent(ct.HostID)
+			if err != nil {
+				c.say(prefix + "✗ " + agentErr(err).Error())
+				continue
+			}
+			res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository,
+				Tag: c.target(ct), Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) { c.say(prefix + msg) })
+			if err != nil {
+				c.say(prefix + "✗ " + agentErr(err).Error())
+			} else if !res.Success && res.Error != "" {
+				c.Log.Warn("update failed", "container", ct.Name, "error", res.Error)
+			}
+		}
+		// Drop stale cache entries so the rescan sees the new images.
+		for _, ct := range targets {
+			c.Registry.Invalidate(ct.Repository)
+		}
+	}()
+	if c.beginScan() {
+		c.runScan()
+	}
+}
+
+// Remove stops and removes a container (no recreate).
+func (c *Core) Remove(ctx context.Context, name, hostID string) (map[string]any, error) {
+	ct, ferr := c.findFresh(ctx, name, hostID)
+	if ferr != nil {
+		return nil, ferr
+	}
+	a, err := c.Hosts.Agent(ct.HostID)
+	if err != nil {
+		return nil, agentErr(err)
+	}
+	res, err := a.Remove(ctx, protocol.RemoveRequest{Name: ct.Name})
+	if err != nil {
+		return nil, agentErr(err)
+	}
+	if !res.Found {
+		return nil, errf(http.StatusNotFound, "Container '%s' not found.", name)
+	}
+	c.mu.Lock()
+	var keep []protocol.Container
+	for _, pc := range c.snaps[ct.HostID] {
+		if pc.Name != ct.Name {
+			keep = append(keep, pc)
+		}
+	}
+	if keep == nil {
+		keep = []protocol.Container{}
+	}
+	c.snaps[ct.HostID] = keep
+	c.mu.Unlock()
+	c.saveSnapshot(context.WithoutCancel(ctx), ct.HostID, keep)
+	return map[string]any{"container": name, "stopped": res.Stopped, "removed": res.Removed,
+		"success": res.Stopped && res.Removed}, nil
+}
+
+// ── compose ─────────────────────────────────────────────────────────────────
+
+type composeTarget struct {
+	mode, service, label string
+	fileID, filename     string // stored mode
+	labels               *protocol.ComposeLabels
+}
+
+// resolveCompose picks how to run compose for a container: its own project
+// when the agent can read the file (label mode), else an uploaded file
+// associated with it (stored mode).
+func (c *Core) resolveCompose(hostID, name string, ct *Container) *composeTarget {
+	if ct != nil && ct.Compose != nil && ct.Compose.Reachable && len(ct.Compose.ConfigFiles) > 0 {
+		cl := ct.Compose
+		return &composeTarget{mode: protocol.ComposeModeLabels, service: cl.Service, labels: cl,
+			label: fmt.Sprintf("%s (project %s)", filepath.Base(cl.ConfigFiles[0]), cl.Project)}
+	}
+	if a, ok := c.Compose.Association(hostID, name); ok {
+		if f, ok := c.Compose.Get(a.FileID); ok {
+			return &composeTarget{mode: protocol.ComposeModeStored, service: a.ServiceName, label: f.Filename,
+				fileID: f.FileID, filename: f.Filename}
+		}
+	}
+	return nil
+}
+
+// ComposeDiff shows the compose file now and with the image moved to the
+// latest tag, before a compose update.
+func (c *Core) ComposeDiff(ctx context.Context, name, hostID string) (map[string]any, error) {
+	c.ensureFresh(ctx)
+	ct, ferr := c.find(name, hostID)
+	if ferr != nil {
+		if ferr.Status == http.StatusNotFound {
+			return nil, errf(http.StatusNotFound, "Container '%s' not found. Run a scan first.", name)
+		}
+		return nil, ferr
+	}
+	t := c.resolveCompose(ct.HostID, ct.Name, &ct)
+	if t == nil {
+		return nil, errf(http.StatusBadRequest, "No compose project found for '%s' (no readable compose file, no association).", name)
+	}
+	var content, filename, currentImage string
+	var fileID any
+	editable := false
+	if t.mode == protocol.ComposeModeStored {
+		f, _ := c.Compose.Get(t.fileID)
+		content, filename, fileID, editable = f.Content, f.Filename, f.FileID, true
+	} else {
+		a, err := c.Hosts.Agent(ct.HostID)
+		if err != nil {
+			return nil, agentErr(err)
+		}
+		cf, err := a.ComposeRead(ctx, protocol.ComposeReadRequest{Name: ct.Name})
+		if err != nil {
+			return nil, errf(http.StatusInternalServerError, "%v", err)
+		}
+		content, filename = cf.Content, cf.Filename
+	}
+	currentImage = composeedit.ServiceImage(content, t.service)
+	if currentImage == "" {
+		currentImage = ct.Image
+	}
+	latestTag := ct.Tag
+	if ch, ok := c.checkOf(ct); ok && ch.latest != "" && !ct.pinnedByDigest() {
+		latestTag = ch.latest
+	}
+	latestImage := ct.Repository + ":" + latestTag
+	hasChange := currentImage != "" && currentImage != latestImage
+	proposed := content
+	if hasChange {
+		proposed, _ = composeedit.SetServiceImage(content, t.service, latestImage)
+	}
+	return map[string]any{
+		"container_name": name, "service_name": t.service, "mode": t.mode, "editable": editable,
+		"will_update_file": hasChange, "project": t.label, "filename": filename, "file_id": fileID,
+		"current_image": currentImage, "latest_image": latestImage, "has_change": hasChange,
+		"current_content": content, "proposed_content": proposed, "update_status": c.out(ct).UpdateStatus,
+		"host_id": ct.HostID,
+	}, nil
+}
+
+// ComposeUpdate runs `docker compose pull` + `up -d` for the container's
+// service in the background.
+func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[string]any, error) {
+	var ctp *Container
+	ct, ferr := c.find(name, hostID)
+	switch {
+	case ferr == nil:
+		ctp, hostID = &ct, ct.HostID
+	case ferr.Status != http.StatusNotFound:
+		return nil, ferr
+	case hostID == "":
+		hostID = c.Hosts.DefaultID()
+	}
+	if !c.beginUpdate(hostID) {
+		return nil, errf(http.StatusConflict, msgUpdateBusy)
+	}
+	t := c.resolveCompose(hostID, name, ctp)
+	if t == nil {
+		c.endUpdate(hostID)
+		return nil, errf(http.StatusBadRequest, "No compose project found for '%s'. Associate a compose file "+
+			"(/api/compose/associate), or ensure its compose file is readable by DockRadar.", name)
+	}
+	req := protocol.ComposeUpdateRequest{Name: name, Mode: t.mode, Service: t.service,
+		TimeoutSeconds: c.Settings.Int("COMPOSE_TIMEOUT")}
+	repo := ""
+	if ctp != nil {
+		repo = ct.Repository
+		if ch, ok := c.checkOf(ct); ok && ch.latest != "" && ch.latest != "unknown" && ch.latest != ct.Tag && !ct.pinnedByDigest() {
+			req.TargetImage = ct.Repository + ":" + ch.latest
+		}
+		req.Auth = c.Creds.AuthFor(ct.Repository)
+	}
+	if t.mode == protocol.ComposeModeStored {
+		f, _ := c.Compose.Get(t.fileID)
+		req.FileID, req.Filename, req.Content = f.FileID, f.Filename, f.Content
+		if repo == "" {
+			if img := composeedit.ServiceImage(f.Content, t.service); img != "" {
+				req.Auth = c.Creds.AuthFor(img)
+			}
+		}
+	}
+	c.bg(func() { c.runComposeUpdate(hostID, req, repo) })
+	return map[string]any{"message": fmt.Sprintf("Compose update started for '%s'.", name), "poll": "/api/scan/status"}, nil
+}
+
+func (c *Core) runComposeUpdate(hostID string, req protocol.ComposeUpdateRequest, repo string) {
+	ctx := context.Background()
+	prefix := "[" + req.Name + "] "
+	func() {
+		defer c.endUpdate(hostID)
+		c.clearProgress()
+		a, err := c.Hosts.Agent(hostID)
+		if err != nil {
+			c.say(prefix + "✗ Compose update failed: " + agentErr(err).Error())
+			return
+		}
+		res, err := a.ComposeUpdate(ctx, req, func(msg string) {
+			c.say(prefix + msg)
+			c.Log.Info("compose update", "container", req.Name, "msg", msg)
+		})
+		switch {
+		case err != nil:
+			c.say(prefix + "✗ Compose update failed: " + agentErr(err).Error())
+		case res.Success:
+			c.say(prefix + "✓ Compose update complete.")
+			if repo != "" {
+				c.Registry.Invalidate(repo)
+			}
+		default:
+			c.say(prefix + "✗ Compose update failed: " + res.Message)
+		}
+	}()
+	if c.beginScan() {
+		c.runScan()
+	}
+}
+
+// ── health ──────────────────────────────────────────────────────────────────
+
+// Health is GET /api/health.
+func (c *Core) Health(ctx context.Context, version string) map[string]any {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	c.Hosts.RefreshInfo(ctx)
+	docker, compose := false, false
+	total, online := 0, 0
+	for _, h := range c.Hosts.Hosts() {
+		total++
+		if h.Online {
+			online++
+			docker = docker || h.Info.DockerConnected
+			compose = compose || h.Info.ComposeCLI
+		}
+	}
+	s := c.Settings
+	return map[string]any{
+		"status": "ok", "version": version, "docker_connected": docker, "compose_cli": compose,
+		"scheduler_running": c.Sched != nil && c.Sched.Running(), "next_scan": c.NextScan(),
+		"last_scan": c.LastScan(), "scan_interval_hours": s.Int("SCAN_INTERVAL_HOURS"),
+		"email_configured": s.EmailConfigured(), "smtp_host": s.String("SMTP_HOST"), "smtp_port": s.Int("SMTP_PORT"),
+		"email_from": s.String("EMAIL_FROM"), "email_to": s.String("EMAIL_TO"),
+		"smtp_auth":    s.String("SMTP_USER") != "" && s.String("SMTP_PASSWORD") != "",
+		"smtp_use_ssl": s.Bool("SMTP_USE_SSL"), "smtp_starttls": s.Bool("SMTP_STARTTLS"),
+		"hosts_total": total, "hosts_online": online,
+	}
+}
+
+// AssociationHost picks the host for a compose association by container
+// name: the host running it, else the default host.
+func (c *Core) AssociationHost(name, hostID string) string {
+	if hostID != "" {
+		return hostID
+	}
+	if ct, err := c.find(name, ""); err == nil {
+		return ct.HostID
+	}
+	return c.Hosts.DefaultID()
+}
