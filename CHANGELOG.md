@@ -9,6 +9,62 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+DockRadar 14 is a rewrite of the backend in Go, and watches containers on any
+number of Docker hosts from one dashboard. Existing installs upgrade in place:
+see *Upgrading* below.
+
+### Added
+- **Multiple Docker hosts.** The hub (the dashboard) watches its own host as
+  before; each extra host runs a small agent that connects out to the hub over
+  a WebSocket, so agent hosts need no open ports. Add hosts in
+  **Settings → Hosts**, which shows a ready-to-run `docker run`, Compose or
+  native install command for each one.
+- A **Host** column and filter in the dashboard, and banners for offline hosts.
+  Both appear only once there is more than one host.
+- **Read-only hosts**, switched in the hub or enforced on the host with
+  `AGENT_READONLY=true`: monitored, never changed.
+- Updates on different hosts run in parallel; one registry check per image
+  serves every host that runs it.
+- Agent authentication: a per-host token (stored hashed) plus an agent key the
+  hub pins on first connection; the hub proves itself with a key given in the
+  install command. Tokens can be rotated from the UI.
+- A new image, `ankityadavpurson/dockradar-agent`. Both images are now built
+  for `linux/amd64` and `linux/arm64`.
+- `install.sh --agent --hub-url … --token … --hub-key … [--readonly]`
+  installs the agent natively (systemd or LaunchAgent).
+
+### Changed
+- The backend is a single Go binary (`dockradar`) instead of a Python app: no
+  Python, venv or pip on native installs, and a smaller image. The HTTP API is
+  unchanged apart from additions (`host_id`/`host_name` on containers,
+  `?host=` on container routes, `/api/hosts`).
+- Data lives in a SQLite database in `DATA_DIR` (`/data` in the image;
+  `COMPOSE_DIR` is still accepted) instead of JSON files. Secrets are encrypted
+  with AES-256-GCM, using the same key as before.
+- **Direct updates keep the whole container configuration** - named volumes,
+  every network and alias, capabilities, devices, resource limits,
+  healthchecks - and roll back to the old container if the new one fails to
+  start or stops within 10 seconds.
+- Compose updates change only the `image:` value of the compose file; the
+  rest of the file is left byte-for-byte as it was.
+- Newer tags are compared within the same tag shape (`1.2` vs `1.2.x`, `-alpine`
+  stays `-alpine`), so a pinned tag is never moved to `latest` or another
+  variant.
+- The native installer downloads a prebuilt binary for the OS and CPU
+  (amd64/arm64) and verifies its checksum.
+
+### Removed
+- The Python backend (`backend/`) and the interactive API docs at `/docs`.
+- `DOCKER_HOST=ssh://…` - run an agent on that host instead.
+
+### Upgrading
+- **Docker:** mount your old data folder at `/data` (e.g.
+  `./backend/compose_files:/data`) and switch to the new image. On first start
+  the hub imports v13's settings, registry credentials, API key, compose files,
+  associations and sent notifications, and keeps the old files as `*.v13.bak`.
+- **Native:** re-run the install command. Configuration and data are kept and
+  imported the same way.
+
 ## [13.22.0] - 2026-11-21
 
 ### Added

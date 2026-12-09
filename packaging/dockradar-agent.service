@@ -1,0 +1,30 @@
+[Unit]
+Description=DockRadar agent - connects this Docker host to a DockRadar hub
+Documentation=https://github.com/ankityadavpurson/dockradar
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=dockradar-agent
+Group=dockradar-agent
+# Docker socket access comes from the user's membership in the "docker"
+# group (added by install.sh).
+
+# HUB_URL, TOKEN, HUB_KEY (and optionally AGENT_READONLY, DOCKER_HOST).
+# Readable by the service user only: the token connects this host.
+Environment=AGENT_DATA_DIR=/var/lib/dockradar-agent
+Environment=HOME=/var/lib/dockradar-agent
+WorkingDirectory=/var/lib/dockradar-agent
+StateDirectory=dockradar-agent
+
+ExecStart=/usr/local/bin/dockradar-agent -env-file /etc/dockradar/agent.env
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

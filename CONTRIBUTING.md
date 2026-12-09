@@ -28,19 +28,21 @@ Use one of:
 - `scripts/start.ps1`
 - `scripts/start.bat`
 
-These scripts bootstrap dependencies, create `.env` from `.env.example` when missing, and run backend + frontend dev servers.
+These scripts install the frontend dependencies, create `.env` from `.env.example` when missing, and run the Go hub (`:8086`) and the Vite dev server (`:5173`).
 
 ### Option B: Manual
 
-Backend:
+Hub (Go 1.26+; data goes to `./data`):
 
 ```bash
-python -m venv venv
-source venv/bin/activate
-pip install -r backend/requirements.txt
 cp .env.example .env
-cd backend
-python -m app.main
+go run ./cmd/hub
+```
+
+An agent against your dev hub (add a host in Settings → Hosts first, and put its `HUB_URL`, `TOKEN` and `HUB_KEY` in `agent.env`):
+
+```bash
+go run ./cmd/agent -env-file agent.env
 ```
 
 Frontend:
@@ -53,22 +55,25 @@ yarn dev
 
 ## Code Layout
 
-- `backend/app/main.py`: FastAPI app bootstrap and SPA serving.
-- `backend/app/api/routes.py`: REST endpoints.
-- `backend/app/services/`: Docker, registry, update, compose, scheduler, and email services.
-- `backend/app/core/`: Environment config and logging setup.
-- `backend/tests/`: Backend unit tests (pytest).
-- `frontend/src/`: React UI components, hooks, and API client.
+- `cmd/hub`, `cmd/agent`: the two binaries.
+- `internal/protocol`: messages between hub and agent.
+- `internal/agent`: the agent - hub connection, Docker (inventory, update with rollback), compose.
+- `internal/hub/api`: REST endpoints and SPA serving.
+- `internal/hub/agents`: connected hosts, the WebSocket handshake and RPC.
+- `internal/hub/core`: scans, updates, progress log.
+- `internal/hub/{registry,creds,settings,secrets,notify,composestore,store,importv13}`: the rest of the hub.
+- `frontend/src/`: React UI components, hooks, and API client (xedonium components only - `yarn check:ui`).
 
 ## Running Tests
 
 ```bash
-pip install -r backend/requirements-dev.txt
-cd backend
-pytest
+go vet ./...
+go test ./...
+gofmt -l .                      # must print nothing
+cd frontend && yarn build       # UI check + production build
 ```
 
-Run the tests before opening a PR; add tests when you change parsing, registry, or compose-storage logic.
+Run these before opening a PR (CI runs them too, plus `go test -race`, shellcheck and an image build); add tests when you change parsing, registry, update or protocol logic.
 
 ## Branch and Commit Rules
 
@@ -97,11 +102,11 @@ When opening a PR:
 
 ## Coding Standards
 
-Python:
+Go:
 
-- Follow PEP 8.
-- Use type hints and docstrings on public functions/classes.
-- Avoid broad exception swallowing unless intentionally handled.
+- `gofmt`, `go vet` clean; standard library first, few dependencies.
+- Doc comments on exported identifiers.
+- Return errors with context (`fmt.Errorf("doing x: %w", err)`); don't swallow them silently.
 
 Frontend:
 
@@ -112,7 +117,7 @@ Frontend:
 General:
 
 - Never commit secrets or `.env` files.
-- Do not commit runtime data from `backend/compose_files/`.
+- Do not commit runtime data (`data/`, `*.db`, `secret.key`, `agent.key`).
 - Keep PRs small enough to review safely.
 
 ## Reporting Bugs and Features

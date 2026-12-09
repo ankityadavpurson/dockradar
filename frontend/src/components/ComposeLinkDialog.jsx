@@ -48,7 +48,7 @@ export default function ComposeLinkDialog({ container, onLinked, onClose, onOpen
     setSaving(true)
     setError(null)
     try {
-      await composeApi.associate(container.name, fileId, service)
+      await composeApi.associate(container, fileId, service)
       onLinked()
     } catch (e) {
       setError(e.message)

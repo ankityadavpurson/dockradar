@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, composeApi, registriesApi, registryHostOf } from '../api/client'
+import { api, associationKey, composeApi, containerKey, hostsApi, registriesApi, registryHostOf } from '../api/client'
 
 /**
  * Central data hook.
@@ -16,14 +16,16 @@ export function useContainers() {
   const [initialLoading, setInitialLoading] = useState(true)
   const [error, setError]             = useState(null)
   const [toasts, setToasts]           = useState([])     // [{ id, msg, type }]
-  // Names of containers with an update in flight - drives the per-row loader.
-  const [updatingNames, setUpdatingNames] = useState(new Set())
-  // Names of containers being checked on their own (row "Scan image").
-  const [scanningNames, setScanningNames] = useState(new Set())
+  // Containers (containerKey: host + name) with an update in flight - drives the per-row loader.
+  const [updatingKeys, setUpdatingKeys] = useState(new Set())
+  // Containers being checked on their own (row "Scan image").
+  const [scanningKeys, setScanningKeys] = useState(new Set())
+  // Docker hosts (GET /api/hosts): the Host column, filter and banners use them.
+  const [hosts, setHosts] = useState([])
   // Whether the Progress Log should be shown. Only user-initiated scans/updates
   // open it - a scan detected on page load (e.g. the startup scan) does not.
   const [logVisible, setLogVisible] = useState(false)
-  // compose associations: { container_name -> { file_id, service_name, filename } }
+  // compose associations: { containerKey -> { file_id, service_name, filename, host_id } }
   const [associations, setAssociations]   = useState({})
   const pollRef                        = useRef(null)
   const toastTimersRef                 = useRef(new Map())  // id → timeout
@@ -49,6 +51,9 @@ export function useContainers() {
     } catch {
       setHealth(null)
     }
+    try {
+      setHosts((await hostsApi.list()).hosts ?? [])
+    } catch { /* keep the last list */ }
   }, [])
 
   // ── Fetch containers ──────────────────────────────────────────────────────
@@ -68,7 +73,7 @@ export function useContainers() {
     try {
       const list = await composeApi.associations()
       const map = {}
-      for (const a of list) map[a.container_name] = a
+      for (const a of list) map[associationKey(a)] = a
       setAssociations(map)
     } catch { /* ignore */ }
   }, [])
@@ -85,7 +90,7 @@ export function useContainers() {
           pollRef.current = null
           await fetchContainers()
           await fetchHealth()
-          setUpdatingNames(new Set())
+          setUpdatingKeys(new Set())
         }
       } catch { /* ignore */ }
     }, 1500)
@@ -131,13 +136,14 @@ export function useContainers() {
     }
   }, [notify, startPolling])
 
-  const updateOne = useCallback(async (name) => {
+  const updateOne = useCallback(async (c) => {
+    const { name } = c
     setLoading(true)
     setLogVisible(true)
-    setUpdatingNames(new Set([name]))
+    setUpdatingKeys(new Set([containerKey(c)]))
     try {
       notify(`Updating ${name}…`, 'info')
-      const result = await api.updateOne(name)
+      const result = await api.updateOne(c)
       if (result.success) {
         notify(`✓ ${name} updated successfully`, 'success')
       } else {
@@ -148,24 +154,24 @@ export function useContainers() {
       notify(e.message, 'error')
     } finally {
       setLoading(false)
-      setUpdatingNames(new Set())
+      setUpdatingKeys(new Set())
     }
   }, [notify, fetchContainers])
 
   const updateSelected = useCallback(async () => {
-    // `selected` holds container ids (used for row selection); the API expects names.
-    const names = containers.filter(c => selected.has(c.id)).map(c => c.name)
-    if (names.length === 0) { notify('No containers selected', 'warning'); return }
+    // `selected` holds container ids, which are unique across hosts.
+    const targets = containers.filter(c => selected.has(c.id))
+    if (targets.length === 0) { notify('No containers selected', 'warning'); return }
     try {
-      await api.updateSelected(names)
-      notify(`Updating ${names.length} container(s)…`, 'info')
+      await api.updateSelected(targets.map(c => c.id))
+      notify(`Updating ${targets.length} container(s)…`, 'info')
       setLogVisible(true)
-      setUpdatingNames(new Set(names))
+      setUpdatingKeys(new Set(targets.map(containerKey)))
       setSelected(new Set())
       startPolling()
     } catch (e) {
       notify(e.message, 'error')
-      setUpdatingNames(new Set())
+      setUpdatingKeys(new Set())
     }
   }, [containers, selected, notify, startPolling])
 
@@ -178,35 +184,41 @@ export function useContainers() {
       }
       notify(`Updating ${res.containers.length} container(s)…`, 'info')
       setLogVisible(true)
-      setUpdatingNames(new Set(res.containers))
+      // The answer lists names; mark the outdated containers carrying them.
+      const names = new Set(res.containers)
+      setUpdatingKeys(new Set(containers
+        .filter(c => c.update_status === 'update_available' && names.has(c.name))
+        .map(containerKey)))
       startPolling()
     } catch (e) {
       notify(e.message, 'error')
-      setUpdatingNames(new Set())
+      setUpdatingKeys(new Set())
     }
-  }, [notify, startPolling])
+  }, [containers, notify, startPolling])
 
-  const composeUpdateOne = useCallback(async (name) => {
+  const composeUpdateOne = useCallback(async (c) => {
     try {
-      notify(`Starting compose update for ${name}…`, 'info')
+      notify(`Starting compose update for ${c.name}…`, 'info')
       setLogVisible(true)
-      setUpdatingNames(new Set([name]))
-      await composeApi.updateViaCompose(name)
+      setUpdatingKeys(new Set([containerKey(c)]))
+      await composeApi.updateViaCompose(c)
       startPolling()
     } catch (e) {
       notify(e.message, 'error')
-      setUpdatingNames(new Set())
+      setUpdatingKeys(new Set())
     }
   }, [notify, startPolling])
 
   // ── Single-container scan ─────────────────────────────────────────────────
   // Checks one container against its registry now (no cache) and patches its
   // row in place - used by the row menu and after saving registry credentials.
-  const scanOne = useCallback(async (name, { quiet = false } = {}) => {
-    setScanningNames(prev => new Set(prev).add(name))
+  const scanOne = useCallback(async (target, { quiet = false } = {}) => {
+    const { name } = target
+    const key = containerKey(target)
+    setScanningKeys(prev => new Set(prev).add(key))
     try {
-      const updated = await api.scanContainer(name)
-      setContainers(prev => prev.map(c => (c.name === name ? updated : c)))
+      const updated = await api.scanContainer(target)
+      setContainers(prev => prev.map(c => (containerKey(c) === key ? updated : c)))
       if (!quiet) {
         const msg = {
           update_available: [`${name}: update available (${updated.latest_tag})`, 'warning'],
@@ -220,7 +232,7 @@ export function useContainers() {
       if (!quiet) notify(e.message, 'error')
       return null
     } finally {
-      setScanningNames(prev => { const next = new Set(prev); next.delete(name); return next })
+      setScanningKeys(prev => { const next = new Set(prev); next.delete(key); return next })
     }
   }, [notify])
 
@@ -229,7 +241,7 @@ export function useContainers() {
     const targets = containers.filter(c => registryHostOf(c.repository) === host)
     if (!targets.length) return
     const results = []
-    for (const c of targets) results.push(await scanOne(c.name, { quiet: true }))
+    for (const c of targets) results.push(await scanOne(c, { quiet: true }))
     const ok = results.filter(r => r && r.update_status !== 'error').length
     const failed = targets.length - ok
     notify(
@@ -242,9 +254,10 @@ export function useContainers() {
 
   /** Remove a container; with `removeCredentialsFor`, also drop that
    *  registry's saved credentials (only once the container is gone). */
-  const deleteContainer = useCallback(async (name, { removeCredentialsFor = null } = {}) => {
+  const deleteContainer = useCallback(async (c, { removeCredentialsFor = null } = {}) => {
+    const { name } = c
     try {
-      await api.deleteContainer(name)
+      await api.deleteContainer(c)
       notify(`${name} removed`, 'success')
     } catch (e) {
       notify(e.message, 'error')
@@ -301,8 +314,9 @@ export function useContainers() {
     error,
     toasts,
     dismissToast,
-    updatingNames,
-    scanningNames,
+    updatingKeys,
+    scanningKeys,
+    hosts,
     // actions
     triggerScan,
     scanOne,

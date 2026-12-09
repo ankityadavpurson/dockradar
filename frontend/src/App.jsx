@@ -7,7 +7,7 @@ import Container from 'xedonium/Container'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
 import radarLoader from '../assets/radar-loader.svg'
-import { AUTH_REQUIRED_EVENT } from './api/client'
+import { AUTH_REQUIRED_EVENT, containerKey } from './api/client'
 import ApiKeyPrompt from './components/ApiKeyPrompt'
 import ComposeFileEditor from './components/ComposeFileEditor'
 import ComposeLinkDialog from './components/ComposeLinkDialog'
@@ -36,8 +36,8 @@ const pageFromHash = () => (window.location.hash === SETTINGS_HASH ? 'settings' 
 const App = () => {
   const {
     containers, scanStatus, health,
-    selected, loading, initialLoading, isBusy, error, toasts, dismissToast, updatingNames,
-    scanningNames, scanOne, scanRegistry,
+    selected, loading, initialLoading, isBusy, error, toasts, dismissToast, updatingKeys,
+    scanningKeys, scanOne, scanRegistry, hosts,
     triggerScan, updateOne, updateSelected, updateAll, deleteContainer, testEmail,
     toggleSelect, selectAll, clearSelection,
     associations, fetchAssociations, composeUpdateOne,
@@ -94,13 +94,15 @@ const App = () => {
 
   const [search, setSearch] = useState('')
   const [filterOutdated, setFilterOutdated] = useState(false)
+  const [hostFilter, setHostFilter] = useState('')          // host id | '' (all)
+  const multiHost = hosts.length > 1
   const [confirmUpdate, setConfirmUpdate] = useState(null)  // ContainerInfo | null
   const [confirmDelete, setConfirmDelete] = useState(null)  // ContainerInfo | null
   const [confirmAll, setConfirmAll] = useState(false)
   const [confirmSel, setConfirmSel] = useState(false)
   const [showCompose, setShowCompose] = useState(false)
   const [confirmCompose, setConfirmCompose] = useState(null) // ContainerInfo | null
-  const [detailName, setDetailName] = useState(null)         // container name | null
+  const [detail, setDetail] = useState(null)                 // { name, host_id, host_name } | null
   const [linkContainer, setLinkContainer] = useState(null)   // ContainerInfo | null
   const [editFile, setEditFile] = useState(null)             // { file_id, filename } | null
   const [errorDetail, setErrorDetail] = useState(null)       // ContainerInfo | null
@@ -119,12 +121,25 @@ const App = () => {
     if (filterOutdated) {
       list = list.filter(c => c.update_status === 'update_available')
     }
+    if (hostFilter) {
+      list = list.filter(c => c.host_id === hostFilter)
+    }
     return list
-  }, [containers, search, filterOutdated])
+  }, [containers, search, filterOutdated, hostFilter])
+
+  // A host removed in Settings drops out of the filter.
+  useEffect(() => {
+    if (hostFilter && !hosts.some(h => h.id === hostFilter)) setHostFilter('')
+  }, [hosts, hostFilter])
 
   // Container + association backing the details drawer (drives its action buttons).
-  const detailContainer = detailName ? containers.find(c => c.name === detailName) : null
-  const detailAssoc     = detailName ? associations[detailName] : undefined
+  const detailKey       = detail ? containerKey(detail) : null
+  const detailContainer = detail ? containers.find(c => containerKey(c) === detailKey) : null
+  const detailAssoc     = detail ? associations[detailKey] : undefined
+  const openDetail      = c => setDetail({ name: c.name, host_id: c.host_id, host_name: c.host_name })
+
+  // Hosts whose agent isn't connected (their containers show the last known state).
+  const offlineHosts = hosts.filter(h => !h.online)
 
   const outdatedCount = containers.filter(c => c.update_status === 'update_available').length
   // "Update Selected" recreates every selected container (even up-to-date
@@ -149,9 +164,21 @@ const App = () => {
   return (
     <Stack gap={0} className="min-h-screen">
 
-      {health && !health.docker_connected && (
+      {health && !health.docker_connected && (health.hosts_total ?? 1) === 1 && (
         <Alert tone="danger" title="Docker unavailable.">
-          Can't reach the Docker daemon. DockRadar can't scan or update containers until it reconnects - check that Docker is running and the socket (or DOCKER_HOST) is accessible.
+          {hosts.length === 1 && !hosts[0].is_local
+            ? <>The agent on {hosts[0].name} isn't connected, or can't reach its Docker daemon. DockRadar can't scan or update its containers until it reconnects.</>
+            : <>Can't reach the Docker daemon. DockRadar can't scan or update containers until it reconnects - check that Docker is running and the socket (or DOCKER_HOST) is accessible.</>}
+        </Alert>
+      )}
+      {health && health.hosts_total === 0 && (
+        <Alert tone="info" title="No Docker hosts yet.">
+          Add a host in Settings → Hosts and run the agent there to start monitoring its containers.
+        </Alert>
+      )}
+      {multiHost && health && !health.docker_connected && offlineHosts.length === hosts.length && (
+        <Alert tone="danger" title="No Docker host is reachable.">
+          None of the agents are connected. DockRadar can't scan or update containers until one reconnects.
         </Alert>
       )}
 
@@ -174,6 +201,7 @@ const App = () => {
             onDirtyChange={setSettingsDirty}
             registryPrefill={registryPrefill}
             onCredentialsSaved={scanRegistry}
+            onHostsChanged={() => { fetchHealth(); fetchContainers() }}
             containers={containers}
           />
         </Container>
@@ -199,6 +227,17 @@ const App = () => {
           </Alert>
         )}
 
+        {/* Some hosts offline (all offline is the banner at the top) */}
+        {multiHost && offlineHosts.length > 0 && offlineHosts.length < hosts.length && (
+          <Alert tone="warning" className="mb-4"
+            title={offlineHosts.length === 1 ? '1 host offline.' : `${offlineHosts.length} hosts offline.`}>
+            <span className="break-words">
+              {offlineHosts.map(h => h.name).join(', ')} - {offlineHosts.length === 1 ? 'its' : 'their'} containers
+              show the last known state and can't be updated until the agent reconnects.
+            </span>
+          </Alert>
+        )}
+
         {/* Info bar */}
         <InfoBar health={health} scanStatus={scanStatus} />
 
@@ -213,6 +252,9 @@ const App = () => {
           onSearch={setSearch}
           filterOutdated={filterOutdated}
           onFilterOutdated={setFilterOutdated}
+          hosts={hosts}
+          hostFilter={hostFilter}
+          onHostFilter={setHostFilter}
           onScan={triggerScan}
           onUpdateSelected={() => setConfirmSel(true)}
           onUpdateAll={() => setConfirmAll(true)}
@@ -240,21 +282,22 @@ const App = () => {
 
           <ContainerTable
             containers={visible}
-            isFiltered={!!search.trim() || filterOutdated}
+            isFiltered={!!search.trim() || filterOutdated || !!hostFilter}
+            showHost={multiHost}
             selected={selected}
             isBusy={isBusy}
             scanning={!!scanStatus?.scanning}
             updating={!!scanStatus?.updating}
-            updatingNames={updatingNames}
-            scanningNames={scanningNames}
-            onScan={c => scanOne(c.name)}
+            updatingKeys={updatingKeys}
+            scanningKeys={scanningKeys}
+            onScan={c => scanOne(c)}
             composeCli={health?.compose_cli}
             onToggleSelect={toggleSelect}
             onConfirmUpdate={c => setConfirmUpdate(c)}
             onConfirmDelete={c => setConfirmDelete(c)}
             associations={associations}
             onComposeUpdate={c => setConfirmCompose(c)}
-            onShowDetails={c => setDetailName(c.name)}
+            onShowDetails={openDetail}
             onShowError={c => setErrorDetail(c)}
           />
         </Card>
@@ -304,11 +347,10 @@ const App = () => {
       <ConfirmDialog
         open={!!confirmUpdate}
         title={`Update ${confirmUpdate?.name}?`}
-        message={`This will stop, remove, and recreate the container using the latest image.
-Preserved: ports, bind mounts, env vars, restart policy, network mode, labels.
-Not preserved: named volumes attached via --mount, extra networks, and advanced options - use a compose association for those containers.`}
+        message={`This will pull the latest image and recreate the container${confirmUpdate && multiHost ? ` on ${confirmUpdate.host_name}` : ''} with its full configuration (ports, mounts, networks, environment, limits, labels).
+If the new container doesn't stay running, the old one is restored.`}
         confirmLabel="Update"
-        onConfirm={() => { updateOne(confirmUpdate.name); setConfirmUpdate(null) }}
+        onConfirm={() => { updateOne(confirmUpdate); setConfirmUpdate(null) }}
         onCancel={() => setConfirmUpdate(null)}
       />
 
@@ -317,7 +359,7 @@ Not preserved: named volumes attached via --mount, extra networks, and advanced 
         container={confirmDelete}
         containers={containers}
         onConfirm={(c, credentialsHost) => {
-          deleteContainer(c.name, { removeCredentialsFor: credentialsHost })
+          deleteContainer(c, { removeCredentialsFor: credentialsHost })
           setConfirmDelete(null)
         }}
         onCancel={() => setConfirmDelete(null)}
@@ -347,7 +389,7 @@ Not preserved: named volumes attached via --mount, extra networks, and advanced 
       {confirmCompose && (
         <ComposeUpdateDialog
           container={confirmCompose}
-          onConfirm={(name) => { composeUpdateOne(name); setConfirmCompose(null) }}
+          onConfirm={(c) => { composeUpdateOne(c); setConfirmCompose(null) }}
           onCancel={() => setConfirmCompose(null)}
         />
       )}
@@ -366,27 +408,29 @@ Not preserved: named volumes attached via --mount, extra networks, and advanced 
       )}
 
       {/* Container detail drawer */}
-      {detailName && (
+      {detail && (
         <ContainerDetailDrawer
-          name={detailName}
+          name={detail.name}
+          hostId={detail.host_id}
+          hostName={multiHost ? detail.host_name : undefined}
           container={detailContainer}
           association={detailAssoc}
           composeCli={health?.compose_cli}
           isBusy={isBusy}
-          onClose={() => setDetailName(null)}
-          onDirectUpdate={c => { setDetailName(null); setConfirmUpdate(c) }}
-          onComposeUpdate={c => { setDetailName(null); setConfirmCompose(c) }}
-          onScan={c => scanOne(c.name)}
-          isScanning={scanningNames.has(detailName)}
+          onClose={() => setDetail(null)}
+          onDirectUpdate={c => { setDetail(null); setConfirmUpdate(c) }}
+          onComposeUpdate={c => { setDetail(null); setConfirmCompose(c) }}
+          onScan={c => scanOne(c)}
+          isScanning={scanningKeys.has(detailKey)}
           onAddCredentials={(host, image) => {
-            setDetailName(null)
+            setDetail(null)
             setRegistryPrefill({ host, image })
             openSettings()
           }}
-          onLinkCompose={() => { setLinkContainer(detailContainer); setDetailName(null) }}
+          onLinkCompose={() => { setLinkContainer(detailContainer); setDetail(null) }}
           onEditCompose={() => {
             if (detailAssoc) setEditFile({ file_id: detailAssoc.file_id, filename: detailAssoc.filename })
-            setDetailName(null)
+            setDetail(null)
           }}
         />
       )}

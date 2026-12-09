@@ -122,8 +122,14 @@ func (s *Server) enrolment(r *http.Request, h agents.Host, token string) map[str
 volumes:
   dockradar-agent:
 `, image, hub, token, key)
-	native := fmt.Sprintf("curl -fsSL https://raw.githubusercontent.com/ankityadavpurson/dockradar/main/scripts/install.sh | "+
-		"sudo bash -s -- --agent --hub-url %s --token %s --hub-key %s", shellQuote(hub), shellQuote(token), shellQuote(key))
+	// The agent from the same release as the hub (the latest one for dev builds).
+	installer, pin := "https://github.com/ankityadavpurson/dockradar/releases/latest/download/install.sh", ""
+	if tag != "latest" {
+		installer = "https://github.com/ankityadavpurson/dockradar/releases/download/v" + tag + "/install.sh"
+		pin = " --version " + tag
+	}
+	native := fmt.Sprintf("curl -fsSL %s | sudo bash -s -- --agent%s --hub-url %s --token %s --hub-key %s",
+		installer, pin, shellQuote(hub), shellQuote(token), shellQuote(key))
 
 	warnings := []string{}
 	if u, err := url.Parse(hub); err == nil && u.Scheme == "http" && !isLoopback(u.Host) {

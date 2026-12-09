@@ -1,6 +1,7 @@
 name: CI
 
-# Quality gate: backend tests (Python v13 + Go v14 hub/agent) + frontend production build.
+# Quality gate: Go tests for the hub and agent, the frontend production build
+# (which also runs the xedonium UI check), shell lint and a Docker build.
 # Runs standalone on PRs; on main it runs as the first stage of the Pipeline
 # workflow via workflow_call (test -> docker -> release,
 # see pipeline.yml), gating everything after it.
@@ -14,26 +15,6 @@ permissions:
   contents: read
 
 jobs:
-  backend-tests:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v5
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-          cache: pip
-          cache-dependency-path: backend/requirements-dev.txt
-
-      - name: Install dependencies
-        run: pip install -r backend/requirements-dev.txt
-
-      - name: Run tests
-        working-directory: backend
-        run: python -m pytest tests -v
-
   go-tests:
     runs-on: ubuntu-24.04
     steps:
@@ -88,3 +69,21 @@ jobs:
       # shellcheck is preinstalled on GitHub's Ubuntu runners
       - name: Lint shell scripts
         run: shellcheck scripts/install.sh scripts/uninstall.sh scripts/start.sh
+
+  docker-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Both images build and start: --version runs the real binaries.
+      - name: Build the hub and agent images
+        run: |
+          docker buildx build --target hub   --build-arg VERSION=0.0.0-ci --load -t dockradar:ci .
+          docker buildx build --target agent --build-arg VERSION=0.0.0-ci --load -t dockradar-agent:ci .
+          docker run --rm dockradar:ci -version
+          docker run --rm dockradar-agent:ci -version
+          docker run --rm --entrypoint docker dockradar:ci compose version

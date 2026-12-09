@@ -75,6 +75,7 @@ func (c *Core) runScan() {
 	c.say(fmt.Sprintf("📦 Found %d containers. Checking registries...", total))
 
 	// One registry lookup per image, however many containers run it.
+	multiHost := len(c.Hosts.Hosts()) > 1
 	byKey := map[checkKey][]Container{}
 	var keys []checkKey
 	done := 0
@@ -84,7 +85,11 @@ func (c *Core) runScan() {
 		done++
 		n := done
 		mu.Unlock()
-		c.say(fmt.Sprintf("  [%d/%d] %s: %s", n, total, ct.Name, strings.ReplaceAll(status, "_", " ")))
+		name := ct.Name
+		if multiHost {
+			name = ct.HostName + "/" + ct.Name
+		}
+		c.say(fmt.Sprintf("  [%d/%d] %s: %s", n, total, name, strings.ReplaceAll(status, "_", " ")))
 	}
 	for _, ct := range cs {
 		if ct.pinnedByDigest() {

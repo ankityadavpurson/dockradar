@@ -7,6 +7,7 @@ import FileCode2Icon from 'xedonium/icons/FileCode2'
 import Input from 'xedonium/Input'
 import RefreshCwIcon from 'xedonium/icons/RefreshCw'
 import SearchIcon from 'xedonium/icons/Search'
+import Select from 'xedonium/Select'
 import Switch from 'xedonium/Switch'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
@@ -14,9 +15,14 @@ import Stack from 'xedonium/Stack'
 export default function Toolbar({
   isBusy, selectedCount, outdatedCount, visibleCount, totalCount,
   search, onSearch, filterOutdated, onFilterOutdated,  showFirstRunHint,
+  hosts = [], hostFilter = '', onHostFilter,
   onScan, onUpdateSelected, onUpdateAll, onSelectAll, onClearSelection, onOpenCompose,
 }) {
-  const filtering = !!search.trim() || filterOutdated
+  const filtering = !!search.trim() || filterOutdated || !!hostFilter
+  // The host filter only appears once more than one Docker host is added.
+  const hostOptions = hosts.length > 1
+    ? [{ value: '', label: 'All hosts' }, ...hosts.map(h => ({ value: h.id, label: h.online ? h.name : `${h.name} (offline)` }))]
+    : null
 
   const runText = showFirstRunHint ? 'Run first scan' : 'Scan'
 
@@ -76,6 +82,13 @@ export default function Toolbar({
       )}
 
       <Divider orientation="vertical" className="mx-1 hidden !h-5 shrink-0 !self-center sm:block" />
+
+      {hostOptions && (
+        <Stack gap={0} className="w-full sm:w-44">
+          <Select aria-label="Filter by host" options={hostOptions} value={hostFilter}
+            onChange={onHostFilter} variant="flat" />
+        </Stack>
+      )}
 
       <Switch label="Outdated only" checked={filterOutdated} onChange={onFilterOutdated} />
 

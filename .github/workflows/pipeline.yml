@@ -2,11 +2,12 @@ name: Pipeline
 
 # One pipeline, in order:  test -> docker -> release
 #
-#   test            backend tests, frontend build, shell lint (ci.yml)
-#   docker          build and push the :latest / :sha image to GHCR + Docker Hub
+#   test            Go tests, frontend build, shell lint, image build (ci.yml)
+#   docker          build and push the :latest / :sha hub and agent images
+#                   (linux/amd64 + arm64) to GHCR + Docker Hub
 #   release         main only. Determines the next version, bumps it, rotates
-#                   CHANGELOG.md, tags vX.Y.Z, pushes the versioned image and
-#                   creates the GitHub Release with its assets
+#                   CHANGELOG.md, tags vX.Y.Z, pushes the versioned images and
+#                   creates the GitHub Release with the hub and agent binaries
 #
 # Each stage needs the previous one, so a failure stops everything after it.
 # A push to main runs all three. A pushed v* tag runs test + docker only (the
@@ -15,7 +16,10 @@ name: Pipeline
 #
 # Note: the release tag is pushed with GITHUB_TOKEN, which deliberately does NOT
 # trigger other workflows (this pipeline will not fire for it). That is why the
-# release job builds and pushes the versioned image itself.
+# release job builds and pushes the versioned images itself.
+#
+# The Go binaries get their version from the tag (-ldflags); the frontend's
+# package.json carries the same version and is checked against it.
 
 on:
   push:
@@ -71,11 +75,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
-          APP_VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/app/version.py)
           PKG_VERSION=$(node -p "require('./frontend/package.json').version")
-          echo "tag=v$TAG_VERSION  backend=$APP_VERSION  frontend=$PKG_VERSION"
-          if [ "$TAG_VERSION" != "$APP_VERSION" ] || [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
-            echo "::error::Version mismatch - tag v$TAG_VERSION, backend __version__ $APP_VERSION, frontend package.json $PKG_VERSION. Bump the versions before tagging (or let the release job of this pipeline do it for you)."
+          echo "tag=v$TAG_VERSION  frontend=$PKG_VERSION"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Version mismatch - tag v$TAG_VERSION, frontend package.json $PKG_VERSION. Bump the version before tagging (or let the release job of this pipeline do it for you)."
             exit 1
           fi
 
@@ -92,8 +95,14 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Image version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-${GITHUB_SHA::7}"; fi
+          echo "value=$V" >> "$GITHUB_OUTPUT"
+
       # Every tag below is applied to both registries.
-      - name: Extract metadata
+      - name: Extract hub metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
@@ -105,13 +114,36 @@ jobs:
             type=semver,pattern={{version}}
             type=sha
 
+      - name: Extract agent metadata
+        id: meta-agent
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}-agent
+            docker.io/ankityadavpurson/dockradar-agent
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha
+          labels: |
+            org.opencontainers.image.title=dockradar-agent
+            org.opencontainers.image.description=Connects a Docker host to a DockRadar hub.
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build and Push Docker Image
+      # The Go binaries cross-compile on the build platform; only the
+      # Debian runtime stage runs under QEMU for arm64.
+      - name: Build and push the hub image
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: hub
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.ver.outputs.value }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -121,9 +153,23 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          # Push a plain single-platform image, not an index. Attestations
-          # would add an "unknown/unknown" manifest and hide the image's
-          # OCI labels (description, source, …) from the registry UIs.
+          # Attestations would add "unknown/unknown" manifests to the index.
+          provenance: false
+          sbom: false
+
+      - name: Build and push the agent image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: agent
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.ver.outputs.value }}
+          push: true
+          tags: ${{ steps.meta-agent.outputs.tags }}
+          labels: ${{ steps.meta-agent.outputs.labels }}
+          annotations: ${{ steps.meta-agent.outputs.annotations }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           provenance: false
           sbom: false
 
@@ -136,7 +182,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ankityadavpurson/dockradar
-          short-description: Monitors your Docker containers for outdated images and lets you update them.
+          short-description: Monitors Docker containers on one or many hosts for outdated images and updates them.
           readme-filepath: ./DOCKERHUB.md
 
   # Cut the release: runs only on main, after the image is out. Pushing the
@@ -230,28 +276,25 @@ jobs:
           echo "Version source: $SOURCE" >> "$GITHUB_STEP_SUMMARY"
           echo "Releasing v$VERSION ($SOURCE)"
 
-      - name: Bump backend version
-        run: sed -i 's/^__version__ = ".*"/__version__ = "${{ steps.version.outputs.value }}"/' backend/app/version.py
-
       - name: Bump frontend version
         working-directory: frontend
         run: npm pkg set version="${{ steps.version.outputs.value }}"
 
-      # Guard against silent bump failures (pattern drift in main.py, etc.):
-      # the image must never be published with a version other than the input.
-      - name: Verify bumped versions match
+      # Guard against a silent bump failure: nothing may be published with a
+      # version other than the input.
+      - name: Verify bumped version matches
         run: |
           VERSION="${{ steps.version.outputs.value }}"
-          APP_VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/app/version.py)
           PKG_VERSION=$(node -p "require('./frontend/package.json').version")
-          echo "release=$VERSION  backend=$APP_VERSION  frontend=$PKG_VERSION"
-          if [ "$VERSION" != "$APP_VERSION" ] || [ "$VERSION" != "$PKG_VERSION" ]; then
-            echo "::error::Version bump failed - backend '$APP_VERSION' / frontend '$PKG_VERSION' do not match '$VERSION'"
+          echo "release=$VERSION  frontend=$PKG_VERSION"
+          if [ "$VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Version bump failed - frontend '$PKG_VERSION' does not match '$VERSION'"
             exit 1
           fi
 
-      # Native install tarball: backend + prebuilt frontend, installed by
-      # scripts/install.sh as a systemd service (Linux) or LaunchAgent
+      # Native install archives: the hub and agent binaries (frontend
+      # embedded in the hub) for each OS and CPU, installed by
+      # scripts/install.sh as systemd services (Linux) or LaunchAgents
       # (macOS). Built before tagging so a broken build never leaves a tag
       # behind.
       - name: Set up Node
@@ -259,41 +302,44 @@ jobs:
         with:
           node-version: 20
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up Go
+        uses: actions/setup-go@v6
         with:
-          python-version: '3.11'
+          go-version-file: go.mod
 
-      - name: Build native install tarball
+      - name: Build native install archives
         id: tarball
         run: |
           VERSION="${{ steps.version.outputs.value }}"
           STAGE="dockradar-$VERSION"
-          ASSET="dockradar-$VERSION.tar.gz"
+          LDFLAGS="-s -w -X github.com/ankityadavpurson/dockradar/internal/version.Version=$VERSION"
 
           (cd frontend && yarn install --frozen-lockfile && yarn build)
 
-          rm -rf dist-native && mkdir -p "dist-native/$STAGE/frontend"
-          rsync -a \
-            --exclude tests --exclude compose_files --exclude __pycache__ \
-            --exclude requirements-dev.txt --exclude '*.log' --exclude .env \
-            backend/ "dist-native/$STAGE/backend/"
-          cp -r frontend/dist "dist-native/$STAGE/frontend/dist"
-          cp -r packaging .env.example LICENSE README.md "dist-native/$STAGE/"
-          cp scripts/install.sh scripts/uninstall.sh "dist-native/$STAGE/"
-          echo "$VERSION" > "dist-native/$STAGE/VERSION"
+          rm -rf dist-native && mkdir -p dist-native
+          ASSETS=""
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            OS="${target%/*}"; ARCH="${target#*/}"
+            DIR="dist-native/$OS-$ARCH/$STAGE"
+            mkdir -p "$DIR"
+            CGO_ENABLED=0 GOOS=$OS GOARCH=$ARCH go build -trimpath -tags embedfrontend -ldflags "$LDFLAGS" -o "$DIR/dockradar" ./cmd/hub
+            CGO_ENABLED=0 GOOS=$OS GOARCH=$ARCH go build -trimpath -ldflags "$LDFLAGS" -o "$DIR/dockradar-agent" ./cmd/agent
+            cp -r packaging .env.example LICENSE README.md "$DIR/"
+            cp scripts/install.sh scripts/uninstall.sh "$DIR/"
+            echo "$VERSION" > "$DIR/VERSION"
+            ASSET="dockradar-$VERSION-$OS-$ARCH.tar.gz"
+            tar -C "dist-native/$OS-$ARCH" -czf "$ASSET" "$STAGE"
+            sha256sum "$ASSET" > "$ASSET.sha256"
+            ASSETS="$ASSETS $ASSET"
+          done
 
-          # Smoke test: the packaged backend installs, imports, and finds the
-          # bundled frontend.
-          python -m venv /tmp/smoke-venv
-          /tmp/smoke-venv/bin/pip install --quiet -r "dist-native/$STAGE/backend/requirements.txt"
-          (cd "dist-native/$STAGE/backend" && COMPOSE_DIR=/tmp/smoke-compose \
-            /tmp/smoke-venv/bin/python -c "import app.main as m; assert m.DIST.exists(), 'frontend/dist missing'; print('smoke test: native tarball ok')")
+          # Smoke test: the binaries run and carry the release version.
+          test "$(dist-native/linux-amd64/$STAGE/dockradar -version)" = "$VERSION"
+          test "$(dist-native/linux-amd64/$STAGE/dockradar-agent -version)" = "$VERSION"
+          echo "smoke test: native binaries ok"
 
-          tar -C dist-native -czf "$ASSET" "$STAGE"
-          sha256sum "$ASSET" > "$ASSET.sha256"
-          ls -lh "$ASSET"
-          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          ls -lh dockradar-*.tar.gz
+          echo "assets=${ASSETS# }" >> "$GITHUB_OUTPUT"
 
       - name: Rotate CHANGELOG (Unreleased → new version)
         run: |
@@ -382,7 +428,7 @@ jobs:
         run: |
           git config user.name "Ankit Yadav"
           git config user.email "41839222+ankityadavpurson@users.noreply.github.com"
-          git add backend/app/version.py frontend/package.json CHANGELOG.md
+          git add frontend/package.json CHANGELOG.md
           git commit -m "chore(release): v${{ steps.version.outputs.value }}"
           git tag "v${{ steps.version.outputs.value }}"
           # --atomic: branch and tag land together or not at all - a rejected
@@ -403,7 +449,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # GHCR must stay first - the export step below takes the first tag.
-      - name: Extract image metadata
+      - name: Extract hub image metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
@@ -414,23 +460,56 @@ jobs:
             type=raw,value=${{ steps.version.outputs.value }}
             type=raw,value=latest
 
+      - name: Extract agent image metadata
+        id: meta-agent
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}-agent
+            docker.io/ankityadavpurson/dockradar-agent
+          tags: |
+            type=raw,value=${{ steps.version.outputs.value }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=dockradar-agent
+            org.opencontainers.image.description=Connects a Docker host to a DockRadar hub.
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build and push versioned Docker image
+      # See the docker job for why annotations are set and attestations off.
+      - name: Build and push versioned hub image
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: hub
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.version.outputs.value }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # See the docker job - the registry UIs read the description
-          # from the manifest annotations, not the config labels.
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          # See the docker job - attestations would add an
-          # "unknown/unknown" manifest and hide the image's OCI labels.
+          provenance: false
+          sbom: false
+
+      - name: Build and push versioned agent image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: agent
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.version.outputs.value }}
+          push: true
+          tags: ${{ steps.meta-agent.outputs.tags }}
+          labels: ${{ steps.meta-agent.outputs.labels }}
+          annotations: ${{ steps.meta-agent.outputs.annotations }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           provenance: false
           sbom: false
 
@@ -441,13 +520,14 @@ jobs:
         id: export
         run: |
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -1)
-          ASSET="dockradar-${{ steps.version.outputs.value }}-docker-image.tar.gz"
+          ASSET="dockradar-${{ steps.version.outputs.value }}-docker-image-linux-amd64.tar.gz"
           # build-push-action builds inside buildx; pull to get it into the local daemon
           docker pull "$IMAGE"
 
-          # Smoke test: the backend must at least import inside the image -
-          # catches broken Python that a build alone would never execute.
-          docker run --rm "$IMAGE" python -c "import app.main; print('smoke test: app imports ok')"
+          # Smoke test: the hub binary runs inside the image and carries
+          # the release version.
+          test "$(docker run --rm "$IMAGE" -version)" = "${{ steps.version.outputs.value }}"
+          echo "smoke test: image ok"
 
           docker save "$IMAGE" | gzip > "$ASSET"
           ls -lh "$ASSET"
@@ -457,31 +537,31 @@ jobs:
           # Document both install paths in the release notes
           cat >> RELEASE_NOTES.md <<EOF
 
-          ### Docker image
+          ### Docker images
           \`\`\`bash
-          docker pull $IMAGE
-          # or from Docker Hub
+          # The hub (dashboard)
           docker pull ankityadavpurson/dockradar:${{ steps.version.outputs.value }}
+          # The agent, for each extra Docker host (Settings → Hosts → Add host gives the full command)
+          docker pull ankityadavpurson/dockradar-agent:${{ steps.version.outputs.value }}
           \`\`\`
-          Or, when the \`$ASSET\` asset is attached below, load the image offline:
+          Both are also on GHCR (\`$IMAGE\`). Or, when the \`$ASSET\` asset is attached below, load the hub image offline:
           \`\`\`bash
           gunzip -c $ASSET | docker load
           \`\`\`
           > **Note:** the *Source code (zip / tar.gz)* entries are attached automatically by GitHub and are not needed to run DockRadar.
 
           ### Native install - Linux & macOS (no container)
-          One installer detects the OS: a systemd service on Linux, a per-user LaunchAgent on macOS.
+          One installer detects the OS and CPU: systemd services on Linux, per-user LaunchAgents on macOS. No runtime to install - each is a single binary.
           \`\`\`bash
-          # Linux - requires systemd, Python 3.10+ and Docker Engine
+          # The hub - Linux (macOS: run with "bash" instead of "sudo bash")
           curl -fsSL https://github.com/${{ github.repository }}/releases/download/v${{ steps.version.outputs.value }}/install.sh | sudo bash -s -- --version ${{ steps.version.outputs.value }}
 
-          # macOS - run WITHOUT sudo; requires Python 3.10+ and Docker Desktop, OrbStack or Colima
-          curl -fsSL https://github.com/${{ github.repository }}/releases/download/v${{ steps.version.outputs.value }}/install.sh | bash -s -- --version ${{ steps.version.outputs.value }}
+          # An agent - copy the exact command from the hub: Settings → Hosts → Add host
 
-          # Uninstall - Linux (use "bash" without sudo on macOS); add "-s -- --purge" to also delete config and data
+          # Uninstall (hub and agent); add "-s -- --purge" to also delete config and data
           curl -fsSL https://github.com/${{ github.repository }}/releases/download/v${{ steps.version.outputs.value }}/uninstall.sh | sudo bash
           \`\`\`
-          Uses \`${{ steps.tarball.outputs.asset }}\` from the assets below.
+          Uses the \`dockradar-${{ steps.version.outputs.value }}-<os>-<arch>.tar.gz\` assets below.
           EOF
 
       # action-gh-release creates the release as a DRAFT, uploads the assets,
@@ -507,7 +587,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.version.outputs.value }}
-          NATIVE: ${{ steps.tarball.outputs.asset }}
+          NATIVE: ${{ steps.tarball.outputs.assets }}
           IMAGE_TARBALL: ${{ steps.export.outputs.asset }}
           IMAGE: ${{ steps.export.outputs.image }}
         run: |
@@ -536,7 +616,9 @@ jobs:
           # Required: the install instructions in the release notes curl these
           # by URL, so a release missing them is broken.
           failed=()
-          for f in "$NATIVE" "$NATIVE.sha256" scripts/install.sh scripts/uninstall.sh; do
+          files=()
+          for a in $NATIVE; do files+=("$a" "$a.sha256"); done
+          for f in "${files[@]}" scripts/install.sh scripts/uninstall.sh; do
             upload "$f" || failed+=("$f")
           done
 

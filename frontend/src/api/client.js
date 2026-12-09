@@ -1,6 +1,6 @@
 /**
  * DockRadar API Client
- * All fetch calls to the FastAPI backend.
+ * All fetch calls to the DockRadar hub.
  */
 
 const BASE = '/api'
@@ -60,6 +60,18 @@ async function request(method, path, body) {
   return res.json()
 }
 
+/** Identifies a container across hosts (names are only unique per host). */
+export const containerKey = (c) => `${c?.host_id ?? ''}/${c?.name}`
+
+/** Key of a compose association, matching containerKey. */
+export const associationKey = (a) => `${a?.host_id ?? ''}/${a?.container_name}`
+
+const hostQuery = (c) => (c.host_id ? `?host=${encodeURIComponent(c.host_id)}` : '')
+
+/** Path of a container route, with ?host= so names repeated across hosts resolve. */
+const cpath = (c, suffix = '') => `/containers/${encodeURIComponent(c.name)}${suffix}${hostQuery(c)}`
+
+// Container functions take the container ({ name, host_id }) from the list.
 export const api = {
   // Health
   health:           ()           => request('GET',    '/health'),
@@ -67,18 +79,18 @@ export const api = {
 
   // Containers
   listContainers:   ()           => request('GET',    '/containers'),
-  getContainer:     (name)       => request('GET',    `/containers/${name}`),
-  containerDetails: (name)       => request('GET',    `/containers/${name}/details`),
-  deleteContainer:  (name)       => request('DELETE', `/containers/${name}`),
+  getContainer:     (c)          => request('GET',    cpath(c)),
+  containerDetails: (c)          => request('GET',    cpath(c, '/details')),
+  deleteContainer:  (c)          => request('DELETE', cpath(c)),
 
   // Scan
   triggerScan:      ()           => request('POST',   '/scan'),
   scanStatus:       ()           => request('GET',    '/scan/status'),
-  scanContainer:    (name)       => request('POST',   `/containers/${name}/scan`),
+  scanContainer:    (c)          => request('POST',   cpath(c, '/scan')),
 
   // Updates
-  updateOne:        (name)       => request('POST',   `/containers/${name}/update`),
-  updateSelected:   (names)      => request('POST',   '/update/selected', { names }),
+  updateOne:        (c)          => request('POST',   cpath(c, '/update')),
+  updateSelected:   (ids)        => request('POST',   '/update/selected', { ids }),
   updateAll:        ()           => request('POST',   '/update/all'),
 }
 
@@ -119,10 +131,20 @@ export const composeApi = {
   },
   deleteFile:    (fileId)                        => request('DELETE', `/compose/${fileId}`),
   associations:  ()                              => request('GET',    '/compose/associations'),
-  associate:     (containerName, fileId, svc)    => request('POST',   '/compose/associate', { container_name: containerName, file_id: fileId, service_name: svc }),
-  disassociate:  (containerName)                 => request('DELETE', `/compose/associate/${containerName}`),
-  updateViaCompose: (name)                       => request('POST',   `/containers/${name}/compose-update`),
+  associate:     (c, fileId, svc)                => request('POST',   '/compose/associate', { container_name: c.name, host_id: c.host_id, file_id: fileId, service_name: svc }),
+  disassociate:  (c)                             => request('DELETE', `/compose/associate/${encodeURIComponent(c.name)}${hostQuery(c)}`),
+  updateViaCompose: (c)                          => request('POST',   cpath(c, '/compose-update')),
   getContent:        (fileId)                        => request('GET',    `/compose/${fileId}/content`),
   updateContent:     (fileId, text)                  => request('PUT',    `/compose/${fileId}`, { content: text }),
-  diff:              (containerName)                 => request('GET',    `/containers/${containerName}/compose-diff`),
+  diff:              (c)                             => request('GET',    cpath(c, '/compose-diff')),
+}
+
+// Docker hosts and their agents. Adding a host or rotating its token returns
+// the token once, with ready-to-paste install commands.
+export const hostsApi = {
+  list:        ()                => request('GET',    '/hosts'),
+  create:      (name)            => request('POST',   '/hosts', { name }),
+  update:      (id, values)      => request('PATCH',  `/hosts/${encodeURIComponent(id)}`, values),
+  remove:      (id)              => request('DELETE', `/hosts/${encodeURIComponent(id)}`),
+  rotateToken: (id)              => request('POST',   `/hosts/${encodeURIComponent(id)}/rotate-token`),
 }

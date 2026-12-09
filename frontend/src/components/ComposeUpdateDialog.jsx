@@ -24,10 +24,10 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
 
   useEffect(() => {
     setLoading(true)
-    composeApi.diff(container.name)
+    composeApi.diff(container)
       .then(d => { setDiff(d); setContent(d.proposed_content); setLoading(false) })
       .catch(e => { setError(e.message); setLoading(false) })
-  }, [container.name])
+  }, [container.name, container.host_id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleUpdate() {
     setSaving(true)
@@ -39,7 +39,7 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
       if (diff.editable && diff.file_id && content !== diff.current_content) {
         await composeApi.updateContent(diff.file_id, content)
       }
-      onConfirm(container.name)
+      onConfirm(container)
     } catch (e) {
       setError(e.message)
       setSaving(false)

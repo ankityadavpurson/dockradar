@@ -60,7 +60,7 @@ function formatPorts(ports) {
 const shortDigest = d => (d ? d.replace('sha256:', '').slice(0, 12) : null)
 
 export default function ContainerDetailDrawer({
-  name, onClose, container, association, composeCli, isBusy,
+  name, hostId, hostName, onClose, container, association, composeCli, isBusy,
   onDirectUpdate, onComposeUpdate, onLinkCompose, onEditCompose, onAddCredentials,
   onScan, isScanning = false,
 }) {
@@ -88,8 +88,8 @@ export default function ContainerDetailDrawer({
 
   useEffect(() => {
     setData(null); setError(null)
-    api.containerDetails(name).then(setData).catch(e => setError(e.message))
-  }, [name])
+    api.containerDetails({ name, host_id: hostId }).then(setData).catch(e => setError(e.message))
+  }, [name, hostId])
 
   const ports = data ? formatPorts(data.ports) : []
   const mounts = data?.volumes || []
@@ -275,6 +275,7 @@ export default function ContainerDetailDrawer({
   const title = (
     <Flex as="span" align="center" gap={2} className="min-w-0 normal-case tracking-normal">
       <span className="truncate text-base font-semibold">{name}</span>
+      {hostName && <span className="truncate text-xs font-normal text-app-muted">on {hostName}</span>}
       {data && (
         <Badge color={data.status === 'running' ? 'success' : 'warning'} badgeContent={data.status}
           className="shrink-0 capitalize" />

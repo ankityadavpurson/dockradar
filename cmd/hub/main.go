@@ -30,6 +30,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/core"
 	"github.com/ankityadavpurson/dockradar/internal/hub/creds"
 	"github.com/ankityadavpurson/dockradar/internal/hub/hubkey"
+	"github.com/ankityadavpurson/dockradar/internal/hub/importv13"
 	"github.com/ankityadavpurson/dockradar/internal/hub/notify"
 	"github.com/ankityadavpurson/dockradar/internal/hub/registry"
 	"github.com/ankityadavpurson/dockradar/internal/hub/secrets"
@@ -181,6 +182,20 @@ func run() error {
 	}
 	defer db.Close()
 
+	// A v13 install is imported on first boot. Its secret key must be in
+	// place before anything reads or writes encrypted values.
+	v13src, err := importv13.Find(ctx, db, importv13.Sources(dataDir, os.Getenv))
+	if err != nil {
+		return fmt.Errorf("looking for v13 data: %w", err)
+	}
+	if v13src != "" {
+		log.Info("found DockRadar v13 data to import", "from", v13src)
+		if copied, err := importv13.PrepareKey(v13src, dataDir, os.Getenv); err != nil {
+			return fmt.Errorf("copying the v13 secret key: %w", err)
+		} else if copied {
+			log.Info("copied the v13 secret key into the data folder", "data_dir", dataDir)
+		}
+	}
 	box := secrets.NewBox(dataDir, os.Getenv)
 	set := settings.New(settings.Options{
 		Backend: store.SettingsBackend{DB: db}, Box: box,
@@ -221,6 +236,22 @@ func run() error {
 		log.Info("local Docker agent attached", "docker_host", x.Engine.Host())
 	} else {
 		log.Info("no local Docker agent (LOCAL_AGENT, DOCKER_HOST or /var/run/docker.sock)")
+	}
+
+	if v13src != "" {
+		rep, err := importv13.Run(ctx, v13src, importv13.Deps{DB: db, Settings: store.SettingsBackend{DB: db},
+			Creds: cr, Compose: cs, Hosts: hosts, Log: log})
+		if err != nil {
+			return fmt.Errorf("importing v13 data from %s: %w", v13src, err)
+		}
+		if rep.Settings > 0 {
+			if err := set.Load(); err != nil {
+				return fmt.Errorf("loading imported settings: %w", err)
+			}
+			reg.SetTTL(time.Duration(set.Int("REGISTRY_CACHE_TTL")) * time.Second)
+		}
+	} else if err := importv13.MarkNone(ctx, db); err != nil {
+		return err
 	}
 
 	mail := notify.New(func() notify.Config {

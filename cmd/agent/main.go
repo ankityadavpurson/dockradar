@@ -44,7 +44,8 @@ func main() {
 		return
 	}
 	if *envFile != "" {
-		if err := dotenv.Load(*envFile, true); err != nil {
+		// Installer-written: values are literal (no $ expansion).
+		if err := dotenv.Load(*envFile, false); err != nil {
 			fmt.Fprintln(os.Stderr, "dockradar-agent:", err)
 			os.Exit(2)
 		}

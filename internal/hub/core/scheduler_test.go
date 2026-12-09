@@ -14,9 +14,12 @@ func TestScheduler(t *testing.T) {
 		t.Fatal("running before Start")
 	}
 	var runs atomic.Int32
+	before := time.Now()
 	s.Start(time.Millisecond, func() { runs.Add(1) }) // clamped to minInterval
+	// Compared with the start time, not now: under load the 10ms may
+	// already have passed by the time Next is read.
 	next, ok := s.Next()
-	if !ok || time.Until(next) <= 0 {
+	if !ok || !next.After(before) {
 		t.Fatalf("next = %v %v", next, ok)
 	}
 	deadline := time.Now().Add(2 * time.Second)
