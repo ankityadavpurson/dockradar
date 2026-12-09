@@ -63,6 +63,7 @@ if [ "$OS" = "linux" ]; then
     [ "$(id -u)" -eq 0 ] || error "Run as root: sudo bash uninstall.sh"
     DATA_PATHS=(/etc/dockradar /var/lib/dockradar /var/lib/dockradar-agent /var/log/dockradar)
 else
+    [ -n "${HOME:-}" ] || error "HOME is not set."
     SUPPORT_DIR="$HOME/Library/Application Support/DockRadar"
     DATA_PATHS=("$SUPPORT_DIR" "$HOME/Library/Logs/DockRadar")
 fi
@@ -99,7 +100,7 @@ else
             info "Removed the $label LaunchAgent."
         fi
     done
-    rm -rf "$SUPPORT_DIR/bin" "$SUPPORT_DIR"/app-* "$SUPPORT_DIR/current" "$SUPPORT_DIR/venv" "$SUPPORT_DIR/uninstall.sh"
+    rm -rf "${SUPPORT_DIR:?}/bin" "${SUPPORT_DIR:?}"/app-* "${SUPPORT_DIR:?}/current" "${SUPPORT_DIR:?}/venv" "${SUPPORT_DIR:?}/uninstall.sh"
 fi
 
 if [ "$PURGE" = true ]; then

@@ -113,8 +113,9 @@ if [ "$UNINSTALL" = true ]; then
 fi
 
 if [ "$ROLE" = "agent" ]; then
-    [ -n "$HUB_URL" ] && [ -n "$TOKEN" ] && [ -n "$HUB_KEY" ] \
-        || error "--agent needs --hub-url, --token and --hub-key - copy the command from the hub (Settings → Hosts → Add host)."
+    if [ -z "$HUB_URL" ] || [ -z "$TOKEN" ] || [ -z "$HUB_KEY" ]; then
+        error "--agent needs --hub-url, --token and --hub-key - copy the command from the hub (Settings → Hosts → Add host)."
+    fi
     case "$HUB_URL" in
         http://*|https://*) ;;
         *) error "--hub-url must start with http:// or https:// (got '$HUB_URL')" ;;
@@ -214,8 +215,9 @@ fi
 
 tar -xzf "$WORK/dockradar.tar.gz" -C "$WORK"
 PKG="$(find "$WORK" -mindepth 1 -maxdepth 1 -type d -name 'dockradar-*' | head -1)"
-[ -n "$PKG" ] && [ -x "$PKG/dockradar" ] && [ -x "$PKG/dockradar-agent" ] \
-    || error "The archive doesn't look like a DockRadar release (expected dockradar and dockradar-agent)."
+if [ -z "$PKG" ] || [ ! -x "$PKG/dockradar" ] || [ ! -x "$PKG/dockradar-agent" ]; then
+    error "The archive doesn't look like a DockRadar release (expected dockradar and dockradar-agent)."
+fi
 [ -n "$VERSION" ] || VERSION="$(cat "$PKG/VERSION" 2>/dev/null || echo unknown)"
 
 if [ "$ROLE" = "hub" ]; then BIN_NAME="dockradar"; else BIN_NAME="dockradar-agent"; fi
@@ -317,7 +319,7 @@ else
     fi
     # v13 ran from app-X.Y.Z folders with a Python venv; the binary replaces them.
     if [ "$ROLE" = "hub" ]; then
-        rm -rf "$SUPPORT_DIR"/app-* "$SUPPORT_DIR/current" "$SUPPORT_DIR/venv" 2>/dev/null || true
+        rm -rf "${SUPPORT_DIR:?}"/app-* "${SUPPORT_DIR:?}/current" "${SUPPORT_DIR:?}/venv" 2>/dev/null || true
     fi
     cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
