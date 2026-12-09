@@ -18,6 +18,8 @@ import RowMenu from './RowMenu'
 import BodyText from 'xedonium/BodyText'
 import HelperText from 'xedonium/HelperText'
 import StatusDot from './StatusDot'
+import ServerIcon from 'xedonium/icons/Server'
+import { containerKey } from '../api/client'
 
 const STATUS_CFG = {
   up_to_date:       { label: 'Up to date',       color: 'success'   },
@@ -113,9 +115,21 @@ export function VersionCheckCell({ container }) {
 // Priority for the default sort: actionable states first.
 const STATUS_ORDER = { update_available: 0, error: 1, unknown: 2, up_to_date: 3 }
 
+/** The container's Docker host; flagged when its agent is offline. */
+export function HostLabel({ container: c, className = '' }) {
+  return (
+    <Flex as="span" inline align="center" gap={1} className={`min-w-0 text-xs text-app-muted ${className}`}
+      title={c.host_online === false ? `${c.host_name}: agent offline - showing the last known state` : `Host: ${c.host_name}`}>
+      <ServerIcon className="h-3 w-3 shrink-0" />
+      <span className="truncate">{c.host_name}</span>
+      {c.host_online === false && <Pill color="secondary" className="shrink-0">offline</Pill>}
+    </Flex>
+  )
+}
+
 /** Update / compose-update button shown for outdated containers. */
 function UpdateButton({ c, hasCompose, assoc, composeUnavailable, isBusy, onConfirmUpdate, onComposeUpdate }) {
-  if (c.update_status !== 'update_available') return null
+  if (c.update_status !== 'update_available' || c.host_online === false) return null
   const composeSvc = assoc?.service_name || c.compose?.service
   return hasCompose ? (
     <Button variant="secondary" disabled={isBusy || composeUnavailable}
@@ -140,9 +154,9 @@ function UpdateButton({ c, hasCompose, assoc, composeUnavailable, isBusy, onConf
 
 /** Compact card used below the md breakpoint instead of the table row. */
 function ContainerCard({
-  c, isSel, refreshing, isUpdating, hasCompose, assoc, composeUnavailable, isBusy,
+  c, isSel, refreshing, isUpdating, hasCompose, assoc, composeUnavailable, isBusy, showHost,
   onToggleSelect, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onShowError,
-  onScan, scanningNames = new Set(),
+  onScan, scanningKeys = new Set(),
 }) {
   const dot = DOCKER_DOT[c.status] ?? DEFAULT_DOT
   const isRunning = c.status === 'running'
@@ -166,11 +180,12 @@ function ContainerCard({
           <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
             onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
             onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
-            onScan={onScan} isScanning={scanningNames.has(c.name)} />
+            onScan={onScan} isScanning={scanningKeys.has(containerKey(c))} />
         </Flex>
       </Flex>
 
       <HelperText as="div" className="truncate font-mono">{c.repository}</HelperText>
+      {(showHost || c.host_online === false) && <HostLabel container={c} />}
 
       <Flex align="center" wrap gap={2}>
         <TagLabel container={c} />
@@ -231,8 +246,8 @@ export function UpdatingPill() {
 
 export default function ContainerTable({
   containers, isFiltered = false, selected, isBusy,
-  scanning = false, updating = false, updatingNames = new Set(), scanningNames = new Set(),
-  composeCli = true,
+  scanning = false, updating = false, updatingKeys = new Set(), scanningKeys = new Set(),
+  composeCli = true, showHost = false,
   onToggleSelect, onConfirmUpdate, onConfirmDelete,
   associations = {}, onComposeUpdate, onShowDetails, onShowError, onScan,
 }) {
@@ -287,9 +302,14 @@ export default function ContainerTable({
           </Flex>
           <span className="font-mono text-xs text-app-muted">{c.repository}</span>
           <HelperText as="div" className="font-mono !text-[11px] opacity-70">{c.short_id}</HelperText>
+          {!showHost && c.host_online === false && <HostLabel container={c} />}
         </>
       )),
     },
+    ...(showHost ? [{
+      key: 'host_name', header: 'Host', sortable: true,
+      render: c => dim(c, <HostLabel container={c} />),
+    }] : []),
     {
       key: 'tag', header: 'Tag / Digest',
       render: c => dim(c, (
@@ -305,18 +325,18 @@ export default function ContainerTable({
     },
     {
       key: '_version', header: 'Version',
-      render: c => dim(c, updatingNames.has(c.name)
+      render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <span className="text-[13px] text-app-muted">-</span>
-        : scanning || scanningNames.has(c.name)
+        : scanning || scanningKeys.has(containerKey(c))
           ? <Skeleton className="h-4 w-20" />
           : <VersionCheckCell container={c} />),
     },
     {
       key: 'update_status', header: 'Status', sortable: true,
       accessor: c => STATUS_ORDER[c.update_status] ?? 9,
-      render: c => dim(c, updatingNames.has(c.name)
+      render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <UpdatingPill />
-        : scanning || scanningNames.has(c.name)
+        : scanning || scanningKeys.has(containerKey(c))
           ? <Skeleton className="h-5 w-24" />
           : <StatusPill status={c.update_status} errorMessage={c.error_message}
               onShowError={() => onShowError && onShowError(c)} />),
@@ -324,14 +344,14 @@ export default function ContainerTable({
     {
       key: '_actions', header: 'Actions',
       render: c => {
-        const assoc = associations[c.name]
+        const assoc = associations[containerKey(c)]
         const hasCompose = !!assoc || !!c.compose
         return (
           <Flex align="center" gap={2}>
             <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
               onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
               onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
-            onScan={onScan} isScanning={scanningNames.has(c.name)} />
+            onScan={onScan} isScanning={scanningKeys.has(containerKey(c))} />
             <UpdateButton c={c} hasCompose={hasCompose} assoc={assoc} composeUnavailable={composeUnavailable}
               isBusy={isBusy} onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate} />
           </Flex>
@@ -355,19 +375,20 @@ export default function ContainerTable({
         <ContainerCard key={c.id}
           c={c}
           isSel={selected.has(c.id)}
-          refreshing={scanning || scanningNames.has(c.name)}
-          isUpdating={updatingNames.has(c.name)}
-          hasCompose={!!associations[c.name] || !!c.compose}
-          assoc={associations[c.name]}
+          refreshing={scanning || scanningKeys.has(containerKey(c))}
+          isUpdating={updatingKeys.has(containerKey(c))}
+          hasCompose={!!associations[containerKey(c)] || !!c.compose}
+          assoc={associations[containerKey(c)]}
           composeUnavailable={composeUnavailable}
           isBusy={isBusy}
+          showHost={showHost}
           onToggleSelect={onToggleSelect}
           onConfirmUpdate={onConfirmUpdate}
           onComposeUpdate={onComposeUpdate}
           onConfirmDelete={onConfirmDelete}
           onShowDetails={onShowDetails}
           onScan={onScan}
-          scanningNames={scanningNames}
+          scanningKeys={scanningKeys}
           onShowError={onShowError}
         />
       ))}

@@ -1,365 +1,177 @@
 # Testing the Native Linux Install
 
-Use this guide to test the native (systemd) install, upgrade, and uninstall of
-DockRadar on Linux **before a release exists on GitHub**. Instead of
-downloading a release, you build the tarball from your clone and point the
-installer at it with `--tarball`.
+Use this guide to test the native (systemd) install, upgrade and uninstall of
+the DockRadar hub and agent on Linux **before a release exists on GitHub**.
+Instead of downloading a release, you build the release archive from your
+clone and point the installer at it with `--tarball`.
 
-Works on any **systemd-based distribution** - Ubuntu, Debian, Fedora,
-RHEL/Rocky/Alma, Arch, openSUSE - on a desktop, server, or VM.
+Works on any **systemd-based distribution** (Ubuntu, Debian, Fedora,
+RHEL/Rocky/Alma, Arch, openSUSE) on a desktop, server or VM, on amd64 or arm64.
 
-> **Using WSL on Windows?** This guide works in WSL2 too. Read
-> [Using WSL](#using-wsl) first for the few extra setup steps.
+> **Using WSL on Windows?** This works in WSL2 too - read
+> [Using WSL](#using-wsl) first.
 
-Run every command in a terminal on the Linux machine, in the **same terminal
-session** - step 1 sets shell variables that later steps use. You need `sudo`
-rights.
+Run every command in the **same terminal session**: step 1 sets shell
+variables that later steps use. You need `sudo` rights.
 
 ---
 
 ## 0. Prerequisites
 
-Check that systemd is running (should print `systemd`):
-
 ```bash
-ps -p 1 -o comm=
+ps -p 1 -o comm=                  # must print: systemd
+docker compose version            # Docker Engine + compose plugin
+go version                        # Go 1.26+, only to build the archive
+node --version && yarn --version  # Node 20+ and Yarn 1.x, only to build the UI
 ```
 
-Check Python 3.10+ with venv support (should print `venv ok`):
-
-```bash
-python3 -c "import sys, venv, ensurepip; assert sys.version_info >= (3, 10)" && echo "venv ok"
-```
-
-> If it fails, install Python with venv support:
->
-> | Distribution | Command |
-> | --- | --- |
-> | Ubuntu / Debian | `sudo apt install -y python3 python3-venv` |
-> | Fedora / RHEL family | `sudo dnf install -y python3` |
-> | Arch | `sudo pacman -S python` |
-> | openSUSE | `sudo zypper install python3` |
-
-Check Docker Engine and the compose plugin:
-
-```bash
-docker compose version
-```
-
-> If missing, install Docker Engine: <https://docs.docker.com/engine/install/>
-
-Check Node.js 18+ and Yarn 1.x (needed once, to build the frontend):
-
-```bash
-node --version && yarn --version
-```
-
-> If Yarn is missing: `npm install -g yarn`. For Node.js, use your
-> distribution's package or <https://nodejs.org/en/download>.
+> Docker Engine: <https://docs.docker.com/engine/install/>. Go:
+> <https://go.dev/dl/>. Yarn: `npm install -g yarn`.
 
 Port 8086 must be free. If the Docker version of DockRadar is running, stop it
-from its project folder:
-
-```bash
-docker compose down
-```
+first (`docker compose down` in its folder).
 
 ---
 
-## 1. Get the code and build the release tarball
+## 1. Build the release archive
 
-Clone the repository (skip if you already have a clone - just `cd` into it):
-
-```bash
-git clone https://github.com/ankityadavpurson/dockradar.git && cd dockradar
-```
-
-From the **repository root**, set the variables used by every later step
-(version is read from `backend/app/main.py`):
+From the repo root:
 
 ```bash
-export VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/app/main.py | tr -d '\r')" BUILD=~/dr-build && export STAGE="$BUILD/dockradar-$VERSION" TARBALL="$BUILD/dockradar-$VERSION.tar.gz" && echo "Building DockRadar $VERSION → $TARBALL"
-```
+sed -i 's/\r$//' scripts/*.sh packaging/*     # only needed for a clone with CRLF line endings
+VERSION=14.0.0-test
+ARCH=$(case "$(uname -m)" in aarch64|arm64) echo arm64;; *) echo amd64;; esac)
+STAGE="dockradar-$VERSION"
+TARBALL="$PWD/dockradar-$VERSION-linux-$ARCH.tar.gz"
+LDFLAGS="-s -w -X github.com/ankityadavpurson/dockradar/internal/version.Version=$VERSION"
 
-What each variable holds:
-
-| Variable | What it is | Example value |
-| --- | --- | --- |
-| `$VERSION` | The app version, read from `__version__` in `backend/app/main.py`. Used in the folder and tarball names, and shown by the installer (`DockRadar v<version> is running`). | `2.0.0` |
-| `$BUILD` | Scratch folder in your home where the package is assembled. Safe to delete after testing (step 7). | `/home/you/dr-build` |
-| `$STAGE` | The unpacked package folder inside `$BUILD` - the same layout as the release tarball (`backend/`, `frontend/dist/`, `packaging/`, `install.sh`, `uninstall.sh`, `VERSION`). Steps 2-7 run the installer from here: `$STAGE/install.sh`. | `/home/you/dr-build/dockradar-2.0.0` |
-| `$TARBALL` | The packaged release file built from `$STAGE` - the same file CI attaches to a GitHub Release (one file for both Linux and macOS). Passed to the installer with `--tarball`; a matching `$TARBALL.sha256` checksum sits next to it and is verified during install. | `/home/you/dr-build/dockradar-2.0.0.tar.gz` |
-
-Check them at any time:
-
-```bash
-echo "VERSION=$VERSION  BUILD=$BUILD  STAGE=$STAGE  TARBALL=$TARBALL"
-```
-
-> These are ordinary shell variables, so they exist only in the current
-> terminal session. Opened a new terminal later? `cd` back to the repository
-> root and re-run the command above before continuing. If the `echo` shows
-> empty values, that is the reason.
-
-Build the frontend:
-
-```bash
 (cd frontend && yarn install --frozen-lockfile && yarn build)
+rm -rf dist-native && mkdir -p "dist-native/$STAGE"
+CGO_ENABLED=0 go build -trimpath -tags embedfrontend -ldflags "$LDFLAGS" -o "dist-native/$STAGE/dockradar" ./cmd/hub
+CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "dist-native/$STAGE/dockradar-agent" ./cmd/agent
+cp -r packaging .env.example LICENSE README.md scripts/install.sh scripts/uninstall.sh "dist-native/$STAGE/"
+echo "$VERSION" > "dist-native/$STAGE/VERSION"
+tar -C dist-native -czf "$TARBALL" "$STAGE"
+ls -lh "$TARBALL"
 ```
 
-Create the staging folders:
-
-```bash
-rm -rf "$BUILD" && mkdir -p "$STAGE/backend" "$STAGE/frontend"
-```
-
-Copy the backend (without tests, compose files, caches, logs, `.env`):
-
-```bash
-tar -C backend --exclude=tests --exclude=compose_files --exclude=__pycache__ --exclude=.pytest_cache --exclude='*.log' --exclude=.env -cf - . | tar -C "$STAGE/backend" -xf -
-```
-
-Copy the built frontend, packaging, and installer:
-
-```bash
-cp -r frontend/dist "$STAGE/frontend/" && cp -r packaging .env.example LICENSE README.md scripts/install.sh scripts/uninstall.sh "$STAGE/" && echo "$VERSION" > "$STAGE/VERSION"
-```
-
-Strip Windows line endings (only matters if the clone was made on Windows,
-e.g. under `/mnt/c` in WSL - harmless otherwise):
-
-```bash
-sed -i 's/\r$//' "$STAGE/install.sh" "$STAGE/uninstall.sh" "$STAGE/packaging/dockradar.service" "$STAGE/.env.example"
-```
-
-Create the tarball and its checksum:
-
-```bash
-tar -C "$BUILD" -czf "$TARBALL" "dockradar-$VERSION" && (cd "$BUILD" && sha256sum "$(basename "$TARBALL")" > "$(basename "$TARBALL").sha256") && ls -lh "$BUILD"
-```
-
-These commands mirror the "Build native install tarball" step in
-`.github/workflows/pipeline.yml`.
+This is the same archive the release pipeline builds.
 
 ---
 
-## 2. Install (piped, like `curl | sudo bash`)
-
-Feeding the script through stdin (`bash -s -- … < install.sh`) behaves the same
-as `curl … | sudo bash`, so this also tests the interactive email prompts in
-that mode.
+## 2. Install the hub
 
 ```bash
-sudo bash -s -- --tarball "$TARBALL" < "$STAGE/install.sh"
+sudo bash scripts/install.sh --tarball "$TARBALL"
 ```
 
-When prompted:
-
-| Prompt | What to enter |
-| --- | --- |
-| Configure email notifications now? | `y` |
-| SMTP host / port | `smtp.gmail.com` / `587` (press Enter for defaults) |
-| SMTP username | your Gmail address |
-| SMTP password | a Gmail [App Password](https://myaccount.google.com/apppasswords) (input is hidden) |
-| From address / Send notifications to | your addresses |
-| DockRadar URL for email links | the address you open DockRadar with, e.g. `http://localhost:8086` or `http://<server-ip>:8086` |
-
-**Expected:** the output is split into six numbered steps -
-`[1/6] Checking prerequisites` (with `Detected linux`), `[2/6] Using local
-release archive`, `[3/6] Installing application files`, `[4/6] Setting up
-Python environment`, `[5/6] Configuring DockRadar` (the email prompts) and
-`[6/6] Starting DockRadar`. During step 4, one line keeps updating with the
-package pip is installing; during step 6, a counter shows the wait for the
-service. It ends with `DockRadar v<version> is running.`
-
-> With a real release (no `--tarball`), step 2 is `Downloading DockRadar` and
-> shows a download progress bar. Progress lines only appear when the output is a
-> terminal - redirected to a file or in CI, only the step headings and messages
-> are printed.
-
----
-
-## 3. Verify the install
-
-Service status (should be `active (running)`):
+It should end with `DockRadar 14.0.0-test (hub) is installed and running.`
+To also test the piped form used by real releases:
 
 ```bash
-systemctl status dockradar --no-pager
+cat scripts/install.sh | sudo bash -s -- --tarball "$TARBALL"
 ```
 
-Health endpoint (should return JSON with `"email_configured":true`):
+## 3. Verify the hub
 
 ```bash
-curl -s http://localhost:8086/api/health
+systemctl status dockradar --no-pager          # active (running)
+dockradar -version                             # 14.0.0-test
+curl -s localhost:8086/api/health; echo        # "hosts_online":1 and "docker_connected":true
+sudo ls -l /etc/dockradar /var/lib/dockradar   # dockradar.env (640), dockradar.db, secret.key once a secret is saved
+id -nG dockradar                               # includes docker
+journalctl -u dockradar -n 20 --no-pager
 ```
 
-Your email answers were saved:
+Open <http://localhost:8086>: the host's containers are listed. Run a scan.
+
+## 4. Install an agent
+
+Agents normally run on other machines, but the same machine works for a test
+(the hub then sees the same containers twice: as its own host and as the
+agent's).
+
+1. In the UI open **Settings → Hosts → Add host**, name it `test-agent`, and
+   open the **Without Docker** tab.
+2. Copy the command, but replace the `curl … | sudo bash -s --` start with
+   `sudo bash scripts/install.sh --tarball "$TARBALL"` and drop `--version …`:
+
+   ```bash
+   sudo bash scripts/install.sh --tarball "$TARBALL" --agent --hub-url 'http://localhost:8086' --token '…' --hub-key '…'
+   ```
+
+3. Check it:
+
+   ```bash
+   systemctl status dockradar-agent --no-pager
+   sudo ls -l /etc/dockradar/agent.env /var/lib/dockradar-agent   # agent.env 640, agent.key
+   journalctl -u dockradar-agent -n 20 --no-pager                 # "connected to the hub"
+   ```
+
+   In the UI the host turns **online**, a **Host** column and filter appear, and
+   its containers are listed.
+4. **Token rotation:** click **New token** on the host. The agent is
+   disconnected and its reconnects are refused (`journalctl -u dockradar-agent`).
+   Re-run step 2 with the new command and it comes back online.
+5. **Read-only:** re-run the agent install with `--readonly` added. Updating
+   one of that host's containers is refused.
+
+## 5. Upgrade
+
+Re-run the install commands (hub and agent). Configuration, the database and
+the agent's key are kept; the hub shows the same hosts and settings.
+
+## 6. Upgrade from a v13 install
+
+On a machine with a v13 native install (`/opt/dockradar`,
+`/var/lib/dockradar/compose_files`), install the hub as in step 2. Then:
 
 ```bash
-sudo grep -E '^(SMTP_|EMAIL_|APP_URL|HOST|COMPOSE_DIR|LOG_FILE)' /etc/dockradar/dockradar.env
+journalctl -u dockradar -n 50 --no-pager | grep -i v13   # "imported DockRadar v13 data"
+sudo ls /var/lib/dockradar/compose_files                 # *.v13.bak files, dockradar.db, secret.key
+ls /opt/dockradar 2>&1                                    # gone
 ```
 
-Config file permissions (should be `root:dockradar 640`):
+In the UI: settings, registry credentials (**Test** succeeds), the API key and
+compose associations are all there.
+
+## 7. Uninstall (keeps configuration and data)
 
 ```bash
-sudo stat -c '%U:%G %a' /etc/dockradar/dockradar.env
+sudo bash scripts/uninstall.sh
+systemctl status dockradar dockradar-agent --no-pager   # both "could not be found"
+ls /etc/dockradar /var/lib/dockradar                    # still there
 ```
 
-Live logs (Ctrl+C to stop):
+## 8. Purge
 
 ```bash
-journalctl -u dockradar -f
+sudo bash scripts/uninstall.sh --purge     # type "delete" to confirm (or add --yes)
+ls /etc/dockradar /var/lib/dockradar 2>&1  # gone
+id dockradar 2>&1                          # no such user
 ```
-
-In a **browser** - <http://localhost:8086> on the same machine, or
-`http://<server-ip>:8086` from another device:
-
-1. Your containers should be listed.
-2. Click the ⓘ next to **Email** → **Send test email** - the email should arrive.
-3. Upload a compose file.
-
-The compose file should be stored under `/var/lib`, not `/opt`:
-
-```bash
-sudo ls /var/lib/dockradar/compose_files
-```
-
----
-
-## 4. Change email settings later
-
-Edit the config (e.g. change `EMAIL_TO`):
-
-```bash
-sudo nano /etc/dockradar/dockradar.env
-```
-
-Apply the change:
-
-```bash
-sudo systemctl restart dockradar
-```
-
-Then click **Send test email** in the UI again.
-
----
-
-## 5. Upgrade (re-run the installer)
-
-```bash
-sudo bash -s -- --tarball "$TARBALL" < "$STAGE/install.sh"
-```
-
-**Expected:**
-
-- No email prompts (the config already exists).
-- The output shows the same six steps and says `Restarting DockRadar...` in step 6.
-- Your settings in `/etc/dockradar/dockradar.env` are unchanged.
-- The uploaded compose file is still in `/var/lib/dockradar/compose_files`.
-
----
-
-## 6. Uninstall (keeps config, data, logs)
-
-```bash
-sudo bash < "$STAGE/uninstall.sh"
-```
-
-**Expected:** `[1/2] Stopping the DockRadar service`, `[2/2] Removing
-application files`, then `DockRadar removed.` and a `Kept: …` line listing the
-config, compose files and logs.
-
-The service and application are gone (both should report "not found" /
-"No such file or directory"):
-
-```bash
-systemctl status dockradar --no-pager; ls /opt/dockradar
-```
-
-The config and data are kept:
-
-```bash
-sudo ls /etc/dockradar /var/lib/dockradar
-```
-
-> **Optional - offline uninstall:** reinstall with step 2, then run
-> `sudo bash /opt/dockradar/current/uninstall.sh`.
-
-> **Optional - old command:** `install.sh --uninstall [--purge]` still works; it
-> hands off to `uninstall.sh` (without the purge question).
-
----
-
-## 7. Purge (full cleanup)
-
-```bash
-sudo bash -s -- --purge < "$STAGE/uninstall.sh"
-```
-
-It lists what it will delete and asks `Continue? [y/N]` - answer `y`.
-Unattended, add `--yes` to skip the question (`sudo bash -s -- --purge --yes < …`);
-without a terminal and without `--yes` it stops and deletes nothing.
-
-**Expected:** three steps (`[1/3]` … `[3/3] Removing config, compose files and
-logs`, including `Removing system user 'dockradar'...`), ending with
-`DockRadar removed, including config, compose files and logs.`
-
-Nothing should be left (all three paths missing, and `no such user`):
-
-```bash
-ls /etc/dockradar /var/lib/dockradar /var/log/dockradar; id dockradar
-```
-
-Remove the build folder:
-
-```bash
-rm -rf "$BUILD"
-```
-
----
-
-## Optional: unattended install
-
-Tests the non-interactive path with email settings from environment variables
-(values go after `sudo`, which strips your environment):
-
-```bash
-sudo SMTP_HOST=smtp.gmail.com SMTP_USER=you@gmail.com SMTP_PASSWORD='your app password' EMAIL_TO=you@example.com bash -s -- --tarball "$TARBALL" --non-interactive < "$STAGE/install.sh"
-```
-
-Clean up afterwards with step 7.
 
 ---
 
 ## Using WSL
 
-The native Linux install works inside **WSL2** (for example Ubuntu from the
-Microsoft Store). Follow steps 0-7 in the WSL terminal, with these extras:
+The native install works inside **WSL2**:
 
-1. **Use WSL2, not WSL1** - in PowerShell, `wsl -l -v` should show `VERSION 2`
-   for your distribution.
-2. **Enable systemd** - if step 0 prints `init` instead of `systemd`, add this
-   to `/etc/wsl.conf` inside WSL:
+1. **WSL2, not WSL1** - `wsl -l -v` in PowerShell shows `VERSION 2`.
+2. **systemd** - if step 0 prints `init`, add this to `/etc/wsl.conf`, then run
+   `wsl --shutdown` in PowerShell and reopen the terminal:
 
    ```ini
    [boot]
    systemd=true
    ```
 
-   Then run `wsl --shutdown` in PowerShell and reopen the WSL terminal.
-3. **Docker** - either install Docker Engine inside WSL, or enable
-   **Docker Desktop → Settings → Resources → WSL integration** for your
-   distribution. `docker compose version` must work inside WSL.
-4. **Where to clone** - cloning inside the Linux home (`~/`) is fastest. A
-   clone on the Windows drive (`/mnt/c/...`) also works; the `sed` line-ending
-   step in step 1 handles its CRLF line endings.
-5. **Opening the UI** - WSL forwards `localhost`, so open
-   <http://localhost:8086> in your **Windows** browser. In the email prompt, use
-   `http://localhost:8086` as the DockRadar URL.
-6. **Service lifetime** - DockRadar runs only while the WSL distribution is
-   running. WSL stops it after all WSL terminals are closed for a while;
-   systemd starts DockRadar again automatically the next time the distribution
-   starts.
+3. **Docker** - install Docker Engine inside WSL, or enable **Docker Desktop →
+   Settings → Resources → WSL integration** for the distribution.
+4. **Opening the UI** - WSL forwards `localhost`, so <http://localhost:8086>
+   works in the Windows browser.
+5. DockRadar runs only while the WSL distribution runs; systemd starts it again
+   when the distribution starts.
 
 ---
 
@@ -367,26 +179,20 @@ Microsoft Store). Follow steps 0-7 in the WSL terminal, with these extras:
 
 | Symptom | Check |
 | --- | --- |
-| `No such file or directory` for `$STAGE` / `$TARBALL` | New terminal session - `cd` to the repo root and re-run the variables command in step 1. |
-| `On Linux, run the installer as root` | Add `sudo` (see step 2). |
-| `systemd is required but does not appear to be running` | The installer needs systemd. On WSL, enable it (see [Using WSL](#using-wsl)). |
-| `Python 3.10+ with venv support not found` | Install Python with venv (see step 0). |
-| `DockRadar did not answer on port 8086 yet` | `journalctl -u dockradar -n 50` - often port 8086 is already in use (`sudo ss -ltnp \| grep 8086`). |
-| Containers list is empty / Docker errors | `id -nG dockradar` should include `docker`; `ls -l /var/run/docker.sock`. |
-| UI unreachable from another device | Open port 8086 in the firewall (`sudo ufw allow 8086/tcp` or `sudo firewall-cmd --add-port=8086/tcp --permanent && sudo firewall-cmd --reload`), and set `API_KEY`. |
-| Test email fails | Gmail needs an App Password and 2-Step Verification; re-check `SMTP_*` values. |
-| `$'\r': command not found` | Re-run the `sed -i 's/\r$//'` command from step 1. |
+| `No such file` for `$TARBALL` | New terminal session - re-run the variables in step 1. |
+| `On Linux, run the installer as root` | Add `sudo`. |
+| `systemd is required` | The installer needs systemd (on WSL, see above). |
+| `dockradar didn't start` | `journalctl -u dockradar -n 50` - often port 8086 is in use (`sudo ss -ltnp \| grep 8086`). |
+| No containers / Docker errors | `id -nG dockradar` includes `docker`; `ls -l /var/run/docker.sock`. |
+| Agent stays offline | `journalctl -u dockradar-agent` - "rejected" means a wrong or rotated token; "hub key" means `--hub-key` doesn't match the hub; connection errors mean `--hub-url` isn't reachable from the agent. |
+| UI unreachable from another device | Open port 8086 in the firewall and set `API_KEY`. |
+| `$'\r': command not found` | Re-run the `sed` line in step 1. |
 
 ---
 
 ## Once a real release exists
 
-No clone or build is needed - use the GitHub commands:
-
 ```bash
 curl -fsSL https://github.com/ankityadavpurson/dockradar/releases/latest/download/install.sh | sudo bash
-```
-
-```bash
 curl -fsSL https://github.com/ankityadavpurson/dockradar/releases/latest/download/uninstall.sh | sudo bash
 ```

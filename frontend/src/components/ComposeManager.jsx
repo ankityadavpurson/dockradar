@@ -17,7 +17,7 @@ import UnlinkIcon from 'xedonium/icons/Unlink'
 import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
-import { composeApi } from '../api/client'
+import { associationKey, composeApi, containerKey } from '../api/client'
 import ComposeFileEditor from './ComposeFileEditor'
 import ServicePicker from './ServicePicker'
 import BodyText from 'xedonium/BodyText'
@@ -106,7 +106,7 @@ const ICON_BTN = 'inline-flex !h-[38px] !w-[38px] items-center justify-center !p
 
 // ── Container row ─────────────────────────────────────────────────────────────
 
-function ContainerRow({ container, association, composeFiles, labels, onAssociate, onDisassociate }) {
+function ContainerRow({ container, association, composeFiles, labels, showHost, onAssociate, onDisassociate }) {
   const [fileId, setFileId] = useState(association?.file_id || '')
   const [service, setService] = useState(association?.service_name || '')
   const [saving, setSaving] = useState(false)
@@ -122,7 +122,7 @@ function ContainerRow({ container, association, composeFiles, labels, onAssociat
 
   async function handleSave() {
     setSaving(true)
-    try { await onAssociate(container.name, fileId, service) }
+    try { await onAssociate(container, fileId, service) }
     finally { setSaving(false) }
   }
 
@@ -131,7 +131,10 @@ function ContainerRow({ container, association, composeFiles, labels, onAssociat
       style={{ gridTemplateColumns: 'minmax(0, 7rem) minmax(0, 1fr) 38px' }}>
       <Flex align="center" gap={2} className="min-w-0">
         <StatusDot color={container.status === 'running' ? 'success' : 'secondary'} />
-        <span className="truncate text-sm font-semibold text-app-text" title={container.name}>{container.name}</span>
+        <Stack gap={0} className="min-w-0">
+          <span className="truncate text-sm font-semibold text-app-text" title={container.name}>{container.name}</span>
+          {showHost && <span className="truncate text-xs text-app-muted" title={`Host: ${container.host_name}`}>{container.host_name}</span>}
+        </Stack>
       </Flex>
 
       <ServicePicker composeFiles={composeFiles} labels={labels} selectedFileId={fileId} selectedService={service}
@@ -145,7 +148,7 @@ function ContainerRow({ container, association, composeFiles, labels, onAssociat
           </Button>
         )}
         {hasAssociation && !canSave && (
-          <Button variant="danger" onClick={() => onDisassociate(container.name)}
+          <Button variant="danger" onClick={() => onDisassociate(container)}
             tooltip={`Unlink ${container.name}`} aria-label={`Unlink ${container.name}`}
             className={ICON_BTN}>
             <UnlinkIcon className="h-3.5 w-3.5 shrink-0" />
@@ -179,7 +182,7 @@ export default function ComposeManager({ containers, onClose, lastUpdatedFile })
       ])
       setComposeFiles(files)
       const map = {}
-      for (const a of assocList) map[a.container_name] = a
+      for (const a of assocList) map[associationKey(a)] = a
       setAssociations(map)
     } catch (e) { notify(`Failed to load: ${e.message}`, true) }
   }, [])
@@ -213,16 +216,16 @@ export default function ComposeManager({ containers, onClose, lastUpdatedFile })
     catch (e) { notify(`Delete failed: ${e.message}`, true) }
   }
 
-  async function handleAssociate(containerName, fileId, serviceName) {
+  async function handleAssociate(container, fileId, serviceName) {
     try {
-      await composeApi.associate(containerName, fileId, serviceName)
-      notify(`Linked ${containerName} → ${serviceName}`)
+      await composeApi.associate(container, fileId, serviceName)
+      notify(`Linked ${container.name} → ${serviceName}`)
       await refresh()
     } catch (e) { notify(`Failed: ${e.message}`, true) }
   }
 
-  async function handleDisassociate(containerName) {
-    try { await composeApi.disassociate(containerName); notify('Link removed.'); await refresh() }
+  async function handleDisassociate(container) {
+    try { await composeApi.disassociate(container); notify('Link removed.'); await refresh() }
     catch (e) { notify(`Failed: ${e.message}`, true) }
   }
 
@@ -344,8 +347,9 @@ export default function ComposeManager({ containers, onClose, lastUpdatedFile })
             ) : (
               <Stack gap={1}>
                 {containers.map(c => (
-                  <ContainerRow key={c.name} container={c} association={associations[c.name]}
+                  <ContainerRow key={containerKey(c)} container={c} association={associations[containerKey(c)]}
                     composeFiles={composeFiles} labels={labels} onAssociate={handleAssociate}
+                    showHost={new Set(containers.map(x => x.host_id)).size > 1}
                     onDisassociate={handleDisassociate} />
                 ))}
               </Stack>

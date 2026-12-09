@@ -1,0 +1,10 @@
+# gitleaks config: the default rules, plus test fixtures that hold
+# throwaway keys generated only for tests.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Throwaway encryption keys in test fixtures"
+paths = [
+  '''internal/hub/secrets/testdata/v1_vectors\.json$''',
+]

@@ -11,7 +11,9 @@ Describe the bug clearly.
 ## Environment
 
 - OS:
-- Python version:
+- DockRadar version (hub / agent):
+- Install method (Docker, native):
+- Single host or hub + agents:
 - Node/Yarn version:
 - Docker version:
 - Docker connection method (`socket`, `ssh`, `tcp`):

@@ -14,8 +14,8 @@ Describe what changed and why.
 
 Describe how you tested this change.
 
-- [ ] Backend runs locally (`python -m app.main` from `backend/`)
-- [ ] Backend tests pass (`pytest` from `backend/`)
+- [ ] Hub runs locally (`go run ./cmd/hub`)
+- [ ] Go tests pass (`go vet ./... && go test ./...`)
 - [ ] Frontend builds (`yarn build` in `frontend/`)
 - [ ] Manual behavior tested
 

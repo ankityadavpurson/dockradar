@@ -79,3 +79,9 @@ compose_files/
 # ── Backend runtime data ───────────────────────────────────────────────────
 backend/compose_files/
 backend/*.log
+
+# ── Go hub runtime data ───────────────────────────────────────────────────
+*.db
+*.db-wal
+*.db-shm
+/data/

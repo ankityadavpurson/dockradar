@@ -21,6 +21,7 @@ import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
 import radarLoader from '../../assets/radar-loader.svg'
 import { setApiKey, settingsApi } from '../api/client'
+import HostsCard from './HostsCard'
 import RegistriesCard from './RegistriesCard'
 import BodyText from 'xedonium/BodyText'
 import Loader from 'xedonium/Loader'
@@ -55,7 +56,7 @@ function randomKey() {
  * priority over the env file. Everything except the Server group applies
  * immediately on the backend - no restart.
  */
-export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onDirtyChange, registryPrefill, onCredentialsSaved, containers }) {
+export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onDirtyChange, registryPrefill, onCredentialsSaved, onHostsChanged, containers }) {
   const [data, setData]       = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [drafts, setDrafts]   = useState({})        // key → new value (secret: string, or null = remove)
@@ -218,6 +219,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
         return (
           <Fragment key={group.id}>
           {/* Registries sit with the editable groups, above the read-only Server one. */}
+          {readOnly && <HostsCard notify={notify} onChanged={onHostsChanged} />}
           {readOnly && <RegistriesCard prefill={registryPrefill} notify={notify} onSaved={onCredentialsSaved} containers={containers} />}
           <Card
             title={<span className='font-bold text-lg'>{group.title}</span>}
@@ -416,6 +418,12 @@ function SettingRow({ item, draft, hasDraft, pendingReset, error, onChange, onUn
   )
 }
 
+// What an empty read-only setting means.
+const EMPTY_LABELS = {
+  DOCKER_HOST: 'Docker default (local socket)',
+  LOG_FILE: 'Off - logs go to the console only',
+}
+
 /** A setting that can't be changed here: plain text, not a form field. */
 function ReadOnlyRow({ item }) {
   const empty = item.value === null || item.value === ''
@@ -426,7 +434,7 @@ function ReadOnlyRow({ item }) {
       <SettingInfo item={item} />
       <Stack gap={1} className="min-w-0 md:pt-0.5">
         <BodyText as="div" id={`setting-${item.key}`} className="break-all font-mono !text-[13px] !text-app-strong">
-          {empty ? <span className="font-sans text-app-muted">Docker default (local socket)</span> : String(item.value)}
+          {empty ? <span className="font-sans text-app-muted">{EMPTY_LABELS[item.key] ?? 'Not set'}</span> : String(item.value)}
         </BodyText>
         <Flex align="center" wrap gap={1} className="gap-x-3 text-xs text-app-muted">
           <SourceTag source={item.source} />

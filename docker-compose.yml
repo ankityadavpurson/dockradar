@@ -1,24 +1,28 @@
+# DockRadar hub: the dashboard, API and scheduler, plus a built-in agent for
+# the Docker host it runs on. To watch other hosts, add them in
+# Settings → Hosts and run the agent command shown there on each one.
 services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
+  dockradar:
+    image: ankityadavpurson/dockradar:latest
+    # Or build from source:
+    # build:
+    #   context: .
+    #   target: hub
+    container_name: dockradar
     volumes:
-      - ./backend/compose_files:/app/backend/compose_files
+      # Database, encryption key and stored compose files. Upgrading from
+      # v13? Point this at your old folder (e.g. ./backend/compose_files):
+      # it is imported on first start and the old files are kept as *.v13.bak.
+      - ./data:/data
       - /var/run/docker.sock:/var/run/docker.sock
-      # To update OTHER compose stacks from the UI, mount each stack's directory
-      # at the SAME path it has on the host, so the paths in each container's
-      # com.docker.compose.* labels resolve inside this container. Example:
+      # To update compose stacks from the UI, mount each stack's directory
+      # at the SAME path it has on the host, so the paths in the containers'
+      # com.docker.compose.* labels resolve here. Read-write lets the
+      # "pinned tag" upgrade rewrite the file (a .bak copy is kept):
       #   - /srv/stacks:/srv/stacks
-      # The path must be read-write for the "pinned tag" upgrade to rewrite the
-      # file (a .bak backup is kept). Add one line per stack root you manage.
     env_file:
       - path: .env
         required: false
-    environment:
-      HOST: 0.0.0.0
-      PORT: 8086
-      DOCKER_HOST: unix:///var/run/docker.sock
     ports:
       - "8086:8086"
     restart: unless-stopped
