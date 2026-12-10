@@ -262,7 +262,7 @@ const App = () => {
           </Suspense>
         </Container>
       ) : (
-      <Container as="main" maxWidth="max-w-[1400px]" className="py-4 md:py-6">
+      <Container as="main" maxWidth="max-w-[1400px]" className="pt-2 pb-4 md:pt-3 md:pb-6">
 
         {/* API key missing or rejected */}
         {authNeeded && !showKeyPrompt && (
