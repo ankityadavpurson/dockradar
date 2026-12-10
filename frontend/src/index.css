@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Sharp, square corners everywhere: overrides any rounding from xedonium or
+   utility classes, including dots, switches, spinners and scrollbars. */
+*, *::before, *::after,
+::-webkit-scrollbar-thumb, ::-webkit-scrollbar-track { border-radius: 0 !important; }
+
 /* Dark theme tinted navy to match the logo. */
 html[data-theme='dark'] {
   --color-app-bg: 10 16 22;

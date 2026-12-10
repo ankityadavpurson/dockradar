@@ -15,6 +15,7 @@ import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
 import { registriesApi, registryHostOf } from '../api/client'
+import { BTN, BTN_SM, INPUT } from './compact'
 import ConfirmDialog from './ConfirmDialog'
 import BodyText from 'xedonium/BodyText'
 
@@ -149,19 +150,19 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
       >
         <Stack gap={0} className="divide-y divide-app-border">
           {loadError && (
-            <Stack gap={0} className="px-5 py-4">
+            <Stack gap={0} className="px-4 py-3">
               <Alert tone="danger"><span className="break-words">Couldn’t load registries: {loadError}</span></Alert>
             </Stack>
           )}
 
           {list?.length === 0 && !form && (
-            <BodyText as="div" className="px-5 py-4 !text-app-muted">
+            <BodyText as="div" className="px-4 py-3 !text-app-muted">
               No credentials saved. Public images don’t need any.
             </BodyText>
           )}
 
           {list?.map(r => (
-            <Flex key={r.host} align="center" wrap gap={3} className="px-5 py-3">
+            <Flex key={r.host} align="center" wrap gap={3} className="px-4 py-2.5">
               <Stack gap={0} className="min-w-0 flex-1">
                 <BodyText as="div" className="break-all font-mono !text-[13px] !text-app-strong">{r.host}</BodyText>
                 <HelperText as="div" className="break-all">
@@ -170,11 +171,11 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
                     : <>Signed in as {r.username}</>}
                 </HelperText>
               </Stack>
-              <Button variant="flat" className="!px-2 !py-1"
+              <Button variant="flat" className={BTN_SM}
                 onClick={() => openForm({ ...EMPTY_FORM, host: r.host, username: r.username, editing: true, needsToken: r.locked })}>
                 <PencilIcon className="h-3.5 w-3.5 shrink-0" /> Edit
               </Button>
-              <Button variant="flat" className="!px-2 !py-1" disabled={busy === r.host}
+              <Button variant="flat" className={BTN_SM} disabled={busy === r.host}
                 onClick={() => setConfirmRemove(r)} aria-label={`Remove credentials for ${r.host}`}>
                 <Trash2Icon className="h-3.5 w-3.5 shrink-0" /> {busy === r.host ? 'Removing…' : 'Remove'}
               </Button>
@@ -182,25 +183,25 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
           ))}
 
           {form ? (
-            <Stack gap={3} className="px-5 py-4">
+            <Stack gap={3} className="px-4 py-3">
               <Grid cols={1} responsive={false} gap={3} className="md:grid-cols-2">
                 <Field id="reg-host" label="Registry host" error={errors.host}>
                   <Input id="reg-host" value={form.host} onChange={v => setField('host', v)}
                     placeholder="ghcr.io" disabled={form.editing} invalid={!!errors.host}
-                    autoComplete="off" spellCheck={false} />
+                    autoComplete="off" spellCheck={false} className={INPUT} />
                 </Field>
                 <Field id="reg-user" label="Username" error={errors.username}>
                   <Input id="reg-user" value={form.username} onChange={v => setField('username', v)}
-                    invalid={!!errors.username} autoComplete="off" spellCheck={false} />
+                    invalid={!!errors.username} autoComplete="off" spellCheck={false} className={INPUT} />
                 </Field>
                 <Field id="reg-pass" label="Password or access token" error={errors.password}>
                   <PasswordInput id="reg-pass" value={form.password} onChange={v => setField('password', v)}
                     placeholder={form.editing && !form.needsToken ? '•••••••• saved - type to replace' : ''}
-                    autoComplete="new-password" aria-invalid={!!errors.password} />
+                    autoComplete="new-password" aria-invalid={!!errors.password} className={INPUT} />
                 </Field>
                 <Field id="reg-image" label="Test with image (optional)">
                   <Input id="reg-image" value={form.image} onChange={v => setField('image', v)}
-                    placeholder={`${hostKey || 'ghcr.io'}/owner/app`} autoComplete="off" spellCheck={false} />
+                    placeholder={`${hostKey || 'ghcr.io'}/owner/app`} autoComplete="off" spellCheck={false} className={INPUT} />
                 </Field>
               </Grid>
               <HelperText className="!text-[13px] leading-relaxed">{hint}</HelperText>
@@ -212,18 +213,18 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
               )}
 
               <Flex align="center" wrap gap={2}>
-                <Button onClick={save} disabled={!!busy || !form.host.trim() || !form.username.trim() || ((!form.editing || form.needsToken) && !form.password)}>
+                <Button onClick={save} disabled={!!busy || !form.host.trim() || !form.username.trim() || ((!form.editing || form.needsToken) && !form.password)} className={BTN}>
                   <SaveIcon className="h-4 w-4 shrink-0" /> {busy === 'save' ? 'Saving…' : 'Save'}
                 </Button>
-                <Button variant="secondary" onClick={test} disabled={!!busy || !form.host.trim() || !form.username.trim() || ((!form.editing || form.needsToken) && !form.password)}>
+                <Button variant="secondary" onClick={test} disabled={!!busy || !form.host.trim() || !form.username.trim() || ((!form.editing || form.needsToken) && !form.password)} className={BTN}>
                   <PlugZapIcon className="h-4 w-4 shrink-0" /> {busy === 'test' ? 'Testing…' : 'Test'}
                 </Button>
-                <Button variant="flat" onClick={() => setForm(null)} disabled={busy === 'save'}>Cancel</Button>
+                <Button variant="flat" onClick={() => setForm(null)} disabled={busy === 'save'} className={BTN}>Cancel</Button>
               </Flex>
             </Stack>
           ) : list !== null && (
-            <Stack gap={0} align="start" className="px-5 py-3">
-              <Button variant="secondary" onClick={() => openForm({ ...EMPTY_FORM })}>
+            <Stack gap={0} align="start" className="px-4 py-2.5">
+              <Button variant="secondary" onClick={() => openForm({ ...EMPTY_FORM })} className={BTN}>
                 <PlusIcon className="h-4 w-4 shrink-0" /> Add registry
               </Button>
             </Stack>

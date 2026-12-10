@@ -11,6 +11,7 @@ import { AUTH_REQUIRED_EVENT, containerKey } from './api/client'
 import ConfirmDialog from './components/ConfirmDialog'
 import ContainerTable from './components/ContainerTable'
 import Header from './components/Header'
+import HostTabs from './components/HostTabs'
 import InfoBar from './components/InfoBar'
 import Modal from './components/Modal'
 import ProgressLog from './components/ProgressLog'
@@ -136,7 +137,8 @@ const App = () => {
   const [errorDetail, setErrorDetail] = useState(null)       // ContainerInfo | null
 
   // ── Filtered containers ───────────────────────────────────────────────────
-  const visible = useMemo(() => {
+  // Search and "outdated only" first: the host tabs count what they match.
+  const matching = useMemo(() => {
     let list = containers
     if (search.trim()) {
       const q = search.toLowerCase()
@@ -149,11 +151,19 @@ const App = () => {
     if (filterOutdated) {
       list = list.filter(c => c.update_status === 'update_available')
     }
-    if (hostFilter) {
-      list = list.filter(c => c.host_id === hostFilter)
-    }
     return list
-  }, [containers, search, filterOutdated, hostFilter])
+  }, [containers, search, filterOutdated])
+
+  const visible = useMemo(
+    () => (hostFilter ? matching.filter(c => c.host_id === hostFilter) : matching),
+    [matching, hostFilter])
+
+  // Containers per host for the host tabs.
+  const hostCounts = useMemo(() => {
+    const counts = {}
+    for (const c of matching) counts[c.host_id] = (counts[c.host_id] ?? 0) + 1
+    return counts
+  }, [matching])
 
   // A host removed in Settings drops out of the filter.
   useEffect(() => {
@@ -190,7 +200,8 @@ const App = () => {
   }
 
   return (
-    <Stack gap={0} className="min-h-screen">
+    // On Settings the save bar is fixed to the window's bottom: pad the page by its height.
+    <Stack gap={0} className={`min-h-screen ${page === 'settings' ? 'pb-14' : ''}`}>
 
       {health && !health.docker_connected && (health.hosts_total ?? 1) === 1 && (
         <Alert tone="danger" title="Docker unavailable.">
@@ -286,9 +297,7 @@ const App = () => {
           onSearch={setSearch}
           filterOutdated={filterOutdated}
           onFilterOutdated={setFilterOutdated}
-          hosts={hosts}
           hostFilter={hostFilter}
-          onHostFilter={setHostFilter}
           onScan={triggerScan}
           onUpdateSelected={() => setConfirmSel(true)}
           onUpdateAll={() => setConfirmAll(true)}
@@ -303,7 +312,8 @@ const App = () => {
           title="Containers"
           headingLevel={2}
           padded={false}
-          className="overflow-hidden"
+          // Compact header: less padding than xedonium's px-5 py-3, slightly smaller title.
+          className="overflow-hidden [&>header]:!px-4 [&>header]:!py-1.5 [&>header_h2]:!text-[13px]"
           actions={
             <Flex align="center" gap={2}>
               <HelperText as="span" className="tabular-nums">
@@ -313,6 +323,18 @@ const App = () => {
             </Flex>
           }
         >
+
+          {/* Host filter - only once more than one Docker host is added */}
+          {multiHost && (
+            <HostTabs
+              hosts={hosts}
+              counts={hostCounts}
+              total={matching.length}
+              value={hostFilter}
+              onChange={setHostFilter}
+              className="px-2"
+            />
+          )}
 
           <ContainerTable
             containers={visible}
@@ -347,8 +369,9 @@ const App = () => {
       </Container>
       )}
 
-      {/* Footer */}
-      <Container as="footer" maxWidth="max-w-[1400px]" className="py-4 text-center text-xs text-app-muted">
+      {/* Footer - mt-auto keeps it on the bottom edge when the page is short
+          (on Settings, just above the fixed save bar) instead of under the content. */}
+      <Container as="footer" maxWidth="max-w-[1400px]" className="mt-auto py-3 text-left text-xs text-app-muted">
         DockRadar{health?.version && ` v${health.version}`}
       </Container>
 

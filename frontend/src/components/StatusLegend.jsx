@@ -59,7 +59,7 @@ export default function StatusLegend() {
 
   return (
     <>
-      <Button variant="flat" onClick={() => setOpen(true)}
+      <Button variant="flat" onClick={() => setOpen(true)} className="h-7 w-7 !p-0"
         aria-label="What the colors mean" aria-haspopup="dialog">
         <InfoIcon className="h-4 w-4 shrink-0" />
       </Button>

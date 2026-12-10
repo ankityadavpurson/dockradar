@@ -1,10 +1,7 @@
 import { useMemo } from 'react'
-import ArrowUpCircleIcon from 'xedonium/icons/ArrowUpCircle'
 import Badge from 'xedonium/Badge'
 import BoxIcon from 'xedonium/icons/Box'
-import Button from 'xedonium/Button'
 import DataGrid from 'xedonium/DataGrid'
-import FileCode2Icon from 'xedonium/icons/FileCode2'
 import Loader from 'xedonium/Loader'
 import ShieldCheckIcon from 'xedonium/icons/ShieldCheck'
 import Skeleton from 'xedonium/Skeleton'
@@ -120,35 +117,13 @@ export function HostLabel({ container: c, className = '' }) {
   return (
     <Flex as="span" inline align="center" gap={1} className={`min-w-0 text-xs text-app-muted ${className}`}
       title={c.host_online === false ? `${c.host_name}: agent offline - showing the last known state` : `Host: ${c.host_name}`}>
-      <ServerIcon className="h-3 w-3 shrink-0" />
-      <span className="truncate">{c.host_name}</span>
+      {/* Icon and name stay together; only the "offline" pill may wrap below. */}
+      <span className="inline-flex min-w-0 items-center gap-1">
+        <ServerIcon className="h-3 w-3 shrink-0" />
+        <span className="truncate">{c.host_name}</span>
+      </span>
       {c.host_online === false && <Pill color="secondary" className="shrink-0">offline</Pill>}
     </Flex>
-  )
-}
-
-/** Update / compose-update button shown for outdated containers. */
-function UpdateButton({ c, hasCompose, assoc, composeUnavailable, isBusy, onConfirmUpdate, onComposeUpdate }) {
-  if (c.update_status !== 'update_available' || c.host_online === false) return null
-  const composeSvc = assoc?.service_name || c.compose?.service
-  return hasCompose ? (
-    <Button variant="secondary" disabled={isBusy || composeUnavailable}
-      onClick={() => onComposeUpdate && onComposeUpdate(c)}
-      className="!px-2 !py-1"
-      tooltip={composeUnavailable
-        ? 'Compose CLI not available in this deployment'
-        : `Update via compose: ${composeSvc}`}>
-      <FileCode2Icon className="h-3 w-3 shrink-0" />
-      Compose
-    </Button>
-  ) : (
-    <Button variant="warning" disabled={isBusy}
-      onClick={() => onConfirmUpdate(c)}
-      className="!px-2 !py-1"
-      tooltip={`Update ${c.name}`}>
-      <ArrowUpCircleIcon className="h-3 w-3 shrink-0" />
-      Update
-    </Button>
   )
 }
 
@@ -162,7 +137,7 @@ function ContainerCard({
   const isRunning = c.status === 'running'
 
   return (
-    <Stack gap={2} className={`border-b border-app-border px-4 py-3 ${isSel ? 'bg-app-bg' : ''} ${isRunning ? '' : 'opacity-70 saturate-[0.4]'}`}>
+    <Stack gap={1} className={`border-b border-app-border px-4 py-2.5 ${isSel ? 'bg-app-bg' : ''} ${isRunning ? '' : 'opacity-70 saturate-[0.4]'}`}>
       <Flex align="center" gap={2} className="min-w-0">
         <CheckBox id={`card-check-${c.id}`} ariaLabel={`Select ${c.name}`}
           checked={isSel} onChange={() => onToggleSelect(c.id)} />
@@ -175,9 +150,8 @@ function ContainerCard({
         </TextLink>
         <StoppedBadge status={c.status} />
         <Flex align="center" gap={2} className="ml-auto shrink-0">
-          <UpdateButton c={c} hasCompose={hasCompose} assoc={assoc} composeUnavailable={composeUnavailable}
-            isBusy={isBusy} onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate} />
           <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
+            composeService={assoc?.service_name || c.compose?.service} composeUnavailable={composeUnavailable}
             onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
             onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
             onScan={onScan} isScanning={scanningKeys.has(containerKey(c))} />
@@ -285,9 +259,16 @@ export default function ContainerTable({
     <Stack gap={0} align="start" style={c.status === 'running' ? undefined : DIMMED_STYLE}>{node}</Stack>
   )
 
-  const columns = [
+  // Column widths (the checkbox and ⋮ columns stay narrow): the name gets the
+  // most room, the rest share what's left evenly. Without the Host column the
+  // name takes its share.
+  const W = showHost
+    ? { name: '28%', host: '13%', tag: '15%', version: '18%', status: '18%' }
+    : { name: '34%', tag: '17%', version: '20%', status: '20%' }
+
+  const columns = ([
     {
-      key: 'name', header: 'Container', sortable: true,
+      key: 'name', header: 'Container', sortable: true, width: W.name,
       render: c => dim(c, (
         <>
           <Flex align="center" gap={2}>
@@ -307,11 +288,12 @@ export default function ContainerTable({
       )),
     },
     ...(showHost ? [{
-      key: 'host_name', header: 'Host', sortable: true,
-      render: c => dim(c, <HostLabel container={c} />),
+      key: 'host_name', header: 'Host', sortable: true, width: W.host,
+      // flex-wrap: the "offline" pill drops under the name instead of widening the column.
+      render: c => dim(c, <HostLabel container={c} className="flex-wrap" />),
     }] : []),
     {
-      key: 'tag', header: 'Tag / Digest',
+      key: 'tag', header: 'Tag / Digest', width: W.tag,
       render: c => dim(c, (
         <Stack gap={1}>
           <TagLabel container={c} />
@@ -324,7 +306,7 @@ export default function ContainerTable({
       )),
     },
     {
-      key: '_version', header: 'Version',
+      key: '_version', header: 'Version', width: W.version,
       render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <span className="text-[13px] text-app-muted">-</span>
         : scanning || scanningKeys.has(containerKey(c))
@@ -332,7 +314,7 @@ export default function ContainerTable({
           : <VersionCheckCell container={c} />),
     },
     {
-      key: 'update_status', header: 'Status', sortable: true,
+      key: 'update_status', header: 'Status', sortable: true, width: W.status,
       accessor: c => STATUS_ORDER[c.update_status] ?? 9,
       render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <UpdatingPill />
@@ -342,23 +324,22 @@ export default function ContainerTable({
               onShowError={() => onShowError && onShowError(c)} />),
     },
     {
-      key: '_actions', header: 'Actions',
+      key: '_actions', header: 'Actions', align: 'right', width: 72,
       render: c => {
         const assoc = associations[containerKey(c)]
         const hasCompose = !!assoc || !!c.compose
         return (
-          <Flex align="center" gap={2}>
+          <Flex align="center" justify="end" gap={2}>
             <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
+              composeService={assoc?.service_name || c.compose?.service} composeUnavailable={composeUnavailable}
               onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
               onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
-            onScan={onScan} isScanning={scanningKeys.has(containerKey(c))} />
-            <UpdateButton c={c} hasCompose={hasCompose} assoc={assoc} composeUnavailable={composeUnavailable}
-              isBusy={isBusy} onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate} />
+              onScan={onScan} isScanning={scanningKeys.has(containerKey(c))} />
           </Flex>
         )
       },
     },
-  ]
+  ]).map(col => ({ ...col, headerClassName: 'whitespace-nowrap' }))  // headings stay on one line
 
   // The grid reports the full next selection; the app toggles per id, so apply the difference.
   function handleSelectionChange(next) {
