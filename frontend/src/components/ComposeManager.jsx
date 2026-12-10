@@ -127,8 +127,10 @@ function ContainerRow({ container, association, composeFiles, labels, showHost, 
   }
 
   return (
-    <Grid cols={1} responsive={false} gap={3} className="-mx-3 items-center px-3 py-2 hover:bg-app-bg"
-      style={{ gridTemplateColumns: 'minmax(0, 7rem) minmax(0, 1fr) 38px' }}>
+    // Phones: name + link button on one line, the file/service pickers full width below.
+    // From sm up: name | pickers | button on a single line.
+    <Grid cols={1} responsive={false} gap={2}
+      className="-mx-3 items-center px-3 py-2 hover:bg-app-bg !grid-cols-[minmax(0,1fr)_38px] sm:!grid-cols-[minmax(0,7rem)_minmax(0,1fr)_38px] sm:!gap-3">
       <Flex align="center" gap={2} className="min-w-0">
         <StatusDot color={container.status === 'running' ? 'success' : 'secondary'} />
         <Stack gap={0} className="min-w-0">
@@ -137,8 +139,10 @@ function ContainerRow({ container, association, composeFiles, labels, showHost, 
         </Stack>
       </Flex>
 
-      <ServicePicker composeFiles={composeFiles} labels={labels} selectedFileId={fileId} selectedService={service}
-        onChange={(fid, svc) => { setFileId(fid); setService(svc) }} />
+      <Stack gap={0} className="order-last col-span-2 min-w-0 sm:order-none sm:col-span-1">
+        <ServicePicker composeFiles={composeFiles} labels={labels} selectedFileId={fileId} selectedService={service}
+          onChange={(fid, svc) => { setFileId(fid); setService(svc) }} />
+      </Stack>
 
       <Flex align="center" justify="end" gap={1}>
         {canSave && (

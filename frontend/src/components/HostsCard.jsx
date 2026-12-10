@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import ActionMenu from 'xedonium/ActionMenu'
 import Alert from 'xedonium/Alert'
 import Badge from 'xedonium/Badge'
 import BodyText from 'xedonium/BodyText'
@@ -10,18 +11,21 @@ import HelperText from 'xedonium/HelperText'
 import Input from 'xedonium/Input'
 import Label from 'xedonium/Label'
 import Stack from 'xedonium/Stack'
-import Switch from 'xedonium/Switch'
 import Tabs from 'xedonium/Tabs'
+import LockIcon from 'xedonium/icons/Lock'
+import MoreVerticalIcon from 'xedonium/icons/MoreVertical'
 import PencilIcon from 'xedonium/icons/Pencil'
 import PlusIcon from 'xedonium/icons/Plus'
 import RotateCwIcon from 'xedonium/icons/RotateCw'
 import SaveIcon from 'xedonium/icons/Save'
 import ServerIcon from 'xedonium/icons/Server'
 import Trash2Icon from 'xedonium/icons/Trash2'
+import UnlockIcon from 'xedonium/icons/Unlock'
 import { hostsApi } from '../api/client'
 import ConfirmDialog from './ConfirmDialog'
 import Modal from './Modal'
 import StatusDot from './StatusDot'
+import { BTN, BTN_SM, INPUT } from './compact'
 
 /** "3 min ago" for a timestamp, or "never". */
 function ago(iso) {
@@ -57,20 +61,65 @@ export default function HostsCard({ notify, onChanged }) {
   const [enrolment, setEnrolment] = useState(null)  // answer of create / rotate-token
   const [confirm, setConfirm] = useState(null)      // { kind: 'remove' | 'rotate', host }
 
+  // Loads in flight: the 15 s timer skips a tick while one is still waiting.
+  const inFlightRef = useRef(0)
+
   const load = useCallback(async () => {
     setLoadError(null)
+    inFlightRef.current++
     try {
       setHosts((await hostsApi.list()).hosts)
     } catch (e) {
       setLoadError(e.message)
+    } finally {
+      inFlightRef.current--
     }
   }, [])
 
   useEffect(() => {
     load()
-    const t = setInterval(load, 15_000)   // online state and last seen
+    // online state and last seen
+    const t = setInterval(() => {
+      if (inFlightRef.current === 0) load()
+    }, 15_000)
     return () => clearInterval(t)
   }, [load])
+
+  // The host row's ⋮ menu: read-only toggle, rename, and (remote hosts only) token and removal.
+  const hostMenuItems = h => [
+    {
+      key: 'readonly',
+      label: h.readonly ? 'Allow updates' : 'Make read-only',
+      description: h.readonly ? 'DockRadar may update its containers again' : 'Scan only - DockRadar won\'t update its containers',
+      icon: h.readonly ? <UnlockIcon /> : <LockIcon />,
+      disabled: busy === `ro:${h.id}`,
+      onClick: () => setReadOnly(h, !h.readonly),
+    },
+    {
+      key: 'rename',
+      label: 'Rename',
+      icon: <PencilIcon />,
+      onClick: () => { setRenaming({ id: h.id, name: h.name }); setErrors({}) },
+    },
+    !h.is_local && {
+      key: 'rotate',
+      label: 'New token',
+      description: 'The agent must be restarted with it',
+      icon: <RotateCwIcon />,
+      hasDialog: true,
+      disabled: busy === `rotate:${h.id}`,
+      onClick: () => setConfirm({ kind: 'rotate', host: h }),
+    },
+    !h.is_local && {
+      key: 'remove',
+      label: 'Remove host',
+      icon: <Trash2Icon />,
+      tone: 'danger',
+      hasDialog: true,
+      disabled: busy === `remove:${h.id}`,
+      onClick: () => setConfirm({ kind: 'remove', host: h }),
+    },
+  ].filter(Boolean)
 
   function handleError(e) {
     if (e.status === 422 && e.detail?.errors) setErrors(e.detail.errors)
@@ -128,33 +177,34 @@ export default function HostsCard({ notify, onChanged }) {
       >
         <Stack gap={0} className="divide-y divide-app-border">
           {loadError && (
-            <Stack gap={0} className="px-5 py-4">
+            <Stack gap={0} className="px-4 py-3">
               <Alert tone="danger"><span className="break-words">Couldn’t load hosts: {loadError}</span></Alert>
             </Stack>
           )}
 
           {hosts?.length === 0 && adding === null && (
-            <BodyText as="div" className="px-5 py-4 !text-app-muted">
+            <BodyText as="div" className="px-4 py-3 !text-app-muted">
               No hosts yet. Add one, then run the agent on it with the command shown.
             </BodyText>
           )}
 
           {hosts?.map(h => (
-            <Stack key={h.id} gap={2} className="px-5 py-3">
-              <Flex align="center" wrap gap={3}>
+            <Stack key={h.id} gap={2} className="px-4 py-2.5">
+              {/* No wrap: the ⋮ menu stays at the right edge, even on phones. */}
+              <Flex align="center" gap={3}>
                 <StatusDot color={h.online ? (h.docker_connected ? 'success' : 'warning') : 'secondary'}
                   role="img" aria-label={h.online ? 'Online' : 'Offline'} />
-                <Stack gap={0} className="min-w-0 flex-1 basis-60">
+                <Stack gap={0} className="min-w-0 flex-1">
                   {renaming?.id === h.id ? (
                     <Flex align="center" gap={2} wrap>
                       <Input aria-label={`New name for ${h.name}`} value={renaming.name} autoFocus
                         onChange={v => { setRenaming({ ...renaming, name: v }); setErrors({}) }}
                         onKeyDown={e => { if (e.key === 'Enter' && renaming.name.trim()) rename(); if (e.key === 'Escape') setRenaming(null) }}
-                        invalid={!!errors.name} className="!h-[34px] max-w-xs" />
-                      <Button onClick={rename} disabled={!renaming.name.trim() || busy === `rename:${h.id}`} className="!px-2 !py-1">
+                        invalid={!!errors.name} className={`${INPUT} max-w-xs`} />
+                      <Button onClick={rename} disabled={!renaming.name.trim() || busy === `rename:${h.id}`} className={BTN_SM}>
                         <SaveIcon className="h-3.5 w-3.5 shrink-0" /> Save
                       </Button>
-                      <Button variant="flat" onClick={() => setRenaming(null)} className="!px-2 !py-1">Cancel</Button>
+                      <Button variant="flat" onClick={() => setRenaming(null)} className={BTN_SM}>Cancel</Button>
                     </Flex>
                   ) : (
                     <Flex align="center" gap={2} wrap>
@@ -179,48 +229,38 @@ export default function HostsCard({ notify, onChanged }) {
                   )}
                 </Stack>
                 {renaming?.id !== h.id && (
-                  <Flex align="center" wrap gap={1}>
-                    <Switch label="Read-only" checked={!!h.readonly} disabled={busy === `ro:${h.id}`}
-                      onChange={v => setReadOnly(h, v)} />
-                    <Button variant="flat" className="!px-2 !py-1" onClick={() => { setRenaming({ id: h.id, name: h.name }); setErrors({}) }}>
-                      <PencilIcon className="h-3.5 w-3.5 shrink-0" /> Rename
-                    </Button>
-                    {!h.is_local && (<>
-                      <Button variant="flat" className="!px-2 !py-1" disabled={busy === `rotate:${h.id}`}
-                        onClick={() => setConfirm({ kind: 'rotate', host: h })}>
-                        <RotateCwIcon className="h-3.5 w-3.5 shrink-0" /> New token
-                      </Button>
-                      <Button variant="flat" className="!px-2 !py-1" disabled={busy === `remove:${h.id}`}
-                        onClick={() => setConfirm({ kind: 'remove', host: h })} aria-label={`Remove host ${h.name}`}>
-                        <Trash2Icon className="h-3.5 w-3.5 shrink-0" /> Remove
-                      </Button>
-                    </>)}
-                  </Flex>
+                  <ActionMenu
+                    label={`Actions for ${h.name}`}
+                    trigger={<MoreVerticalIcon className="h-4 w-4 shrink-0" />}
+                    variant="flat"
+                    placement="bottom-end"
+                    items={hostMenuItems(h)}
+                  />
                 )}
               </Flex>
             </Stack>
           ))}
 
           {adding !== null ? (
-            <Stack gap={3} className="px-5 py-4">
+            <Stack gap={3} className="px-4 py-3">
               <Stack gap={1} className="max-w-sm">
                 <Label htmlFor="host-name" className="!text-app-text">Host name</Label>
                 <Input id="host-name" value={adding} placeholder="nas, vps-1, raspberry…" autoFocus
                   onChange={v => { setAdding(v); setErrors({}) }}
                   onKeyDown={e => { if (e.key === 'Enter' && adding.trim()) create() }}
-                  invalid={!!errors.name} autoComplete="off" spellCheck={false} />
+                  invalid={!!errors.name} autoComplete="off" spellCheck={false} className={INPUT} />
                 {errors.name && <HelperText role="alert" className="!text-[13px] !text-red-600 dark:!text-red-400">{errors.name}</HelperText>}
               </Stack>
               <Flex align="center" wrap gap={2}>
-                <Button onClick={create} disabled={!adding.trim() || busy === 'create'}>
+                <Button onClick={create} disabled={!adding.trim() || busy === 'create'} className={BTN}>
                   <ServerIcon className="h-4 w-4 shrink-0" /> {busy === 'create' ? 'Adding…' : 'Add host'}
                 </Button>
-                <Button variant="flat" onClick={() => setAdding(null)}>Cancel</Button>
+                <Button variant="flat" onClick={() => setAdding(null)} className={BTN}>Cancel</Button>
               </Flex>
             </Stack>
           ) : hosts !== null && (
-            <Stack gap={0} align="start" className="px-5 py-3">
-              <Button variant="secondary" onClick={() => { setAdding(''); setErrors({}) }}>
+            <Stack gap={0} align="start" className="px-4 py-2.5">
+              <Button variant="secondary" onClick={() => { setAdding(''); setErrors({}) }} className={BTN}>
                 <PlusIcon className="h-4 w-4 shrink-0" /> Add host
               </Button>
             </Stack>
@@ -270,7 +310,7 @@ function EnrolmentDialog({ enrolment: e, onClose }) {
     // Not dismissible by a stray click or Escape: the token is shown only once.
     <Modal size="xl" onClose={onClose} dismissible={false} ariaLabel={`Install the agent on ${e.host?.name}`}
       title={e.created ? `Add ${e.host?.name}: run the agent` : `New token for ${e.host?.name}`}
-      footer={<><span className="flex-1" /><Button onClick={onClose}>Done</Button></>}>
+      footer={<><span className="flex-1" /><Button onClick={onClose} className={BTN}>Done</Button></>}>
       <Alert tone="warning" title="Copy this now.">
         The token is shown only once. If you lose it, create a new token for the host.
       </Alert>

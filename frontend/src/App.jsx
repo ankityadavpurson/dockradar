@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Alert from 'xedonium/Alert'
 import Button from 'xedonium/Button'
 import Card from 'xedonium/Card'
@@ -8,27 +8,47 @@ import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
 import radarLoader from '../assets/radar-loader.svg'
 import { AUTH_REQUIRED_EVENT, containerKey } from './api/client'
-import ApiKeyPrompt from './components/ApiKeyPrompt'
-import ComposeFileEditor from './components/ComposeFileEditor'
-import ComposeLinkDialog from './components/ComposeLinkDialog'
-import ComposeManager from './components/ComposeManager'
-import ComposeUpdateDialog from './components/ComposeUpdateDialog'
 import ConfirmDialog from './components/ConfirmDialog'
-import ContainerDetailDrawer from './components/ContainerDetailDrawer'
 import ContainerTable from './components/ContainerTable'
-import ErrorDetailDialog from './components/ErrorDetailDialog'
 import Header from './components/Header'
+import HostTabs from './components/HostTabs'
 import InfoBar from './components/InfoBar'
 import Modal from './components/Modal'
 import ProgressLog from './components/ProgressLog'
 import RemoveContainerDialog from './components/RemoveContainerDialog'
-import SettingsPage from './components/SettingsPage'
 import StatusLegend from './components/StatusLegend'
 import Toast from './components/Toast'
 import Toolbar from './components/Toolbar'
 import { useContainers } from './hooks/useContainers'
 import Loader from 'xedonium/Loader'
 import HelperText from 'xedonium/HelperText'
+
+// Screens and dialogs that aren't on the first paint load as separate chunks,
+// so the container list shows sooner. They're fetched in the background once
+// the app is up, so opening one later doesn't wait on the network.
+const lazyChunks = {
+  ApiKeyPrompt:          () => import('./components/ApiKeyPrompt'),
+  ComposeFileEditor:     () => import('./components/ComposeFileEditor'),
+  ComposeLinkDialog:     () => import('./components/ComposeLinkDialog'),
+  ComposeManager:        () => import('./components/ComposeManager'),
+  ComposeUpdateDialog:   () => import('./components/ComposeUpdateDialog'),
+  ContainerDetailDrawer: () => import('./components/ContainerDetailDrawer'),
+  ErrorDetailDialog:     () => import('./components/ErrorDetailDialog'),
+  SettingsPage:          () => import('./components/SettingsPage'),
+}
+const ApiKeyPrompt          = lazy(lazyChunks.ApiKeyPrompt)
+const ComposeFileEditor     = lazy(lazyChunks.ComposeFileEditor)
+const ComposeLinkDialog     = lazy(lazyChunks.ComposeLinkDialog)
+const ComposeManager        = lazy(lazyChunks.ComposeManager)
+const ComposeUpdateDialog   = lazy(lazyChunks.ComposeUpdateDialog)
+const ContainerDetailDrawer = lazy(lazyChunks.ContainerDetailDrawer)
+const ErrorDetailDialog     = lazy(lazyChunks.ErrorDetailDialog)
+const SettingsPage          = lazy(lazyChunks.SettingsPage)
+
+/** Starts downloading every lazy chunk (import() caches them for lazy()). */
+function prefetchLazyChunks() {
+  for (const load of Object.values(lazyChunks)) load().catch(() => { /* retried when opened */ })
+}
 
 const SETTINGS_HASH = '#/settings'
 const pageFromHash = () => (window.location.hash === SETTINGS_HASH ? 'settings' : 'home')
@@ -43,6 +63,15 @@ const App = () => {
     associations, fetchAssociations, composeUpdateOne,
     logVisible, dismissLog, fetchHealth, fetchContainers, notify,
   } = useContainers()
+
+  // Fetch the lazy screens and dialogs once the first view is on screen.
+  useEffect(() => {
+    if (initialLoading) return
+    const idle = window.requestIdleCallback ?? (cb => setTimeout(cb, 1))
+    const cancel = window.cancelIdleCallback ?? clearTimeout
+    const id = idle(prefetchLazyChunks)
+    return () => cancel(id)
+  }, [initialLoading])
 
   // ── Page (hash route: #/settings) ─────────────────────────────────────────
   const [page, setPage] = useState(pageFromHash)
@@ -108,7 +137,8 @@ const App = () => {
   const [errorDetail, setErrorDetail] = useState(null)       // ContainerInfo | null
 
   // ── Filtered containers ───────────────────────────────────────────────────
-  const visible = useMemo(() => {
+  // Search and "outdated only" first: the host tabs count what they match.
+  const matching = useMemo(() => {
     let list = containers
     if (search.trim()) {
       const q = search.toLowerCase()
@@ -121,11 +151,19 @@ const App = () => {
     if (filterOutdated) {
       list = list.filter(c => c.update_status === 'update_available')
     }
-    if (hostFilter) {
-      list = list.filter(c => c.host_id === hostFilter)
-    }
     return list
-  }, [containers, search, filterOutdated, hostFilter])
+  }, [containers, search, filterOutdated])
+
+  const visible = useMemo(
+    () => (hostFilter ? matching.filter(c => c.host_id === hostFilter) : matching),
+    [matching, hostFilter])
+
+  // Containers per host for the host tabs.
+  const hostCounts = useMemo(() => {
+    const counts = {}
+    for (const c of matching) counts[c.host_id] = (counts[c.host_id] ?? 0) + 1
+    return counts
+  }, [matching])
 
   // A host removed in Settings drops out of the filter.
   useEffect(() => {
@@ -162,7 +200,8 @@ const App = () => {
   }
 
   return (
-    <Stack gap={0} className="min-h-screen">
+    // On Settings the save bar is fixed to the window's bottom: pad the page by its height.
+    <Stack gap={0} className={`min-h-screen ${page === 'settings' ? 'pb-14' : ''}`}>
 
       {health && !health.docker_connected && (health.hosts_total ?? 1) === 1 && (
         <Alert tone="danger" title="Docker unavailable.">
@@ -193,17 +232,23 @@ const App = () => {
 
       {page === 'settings' ? (
         <Container as="main" maxWidth="max-w-[1400px]" className="pt-4 md:pt-6">
-          <SettingsPage
-            onBack={openHome}
-            onSaved={onSettingsSaved}
-            onTestEmail={testEmail}
-            notify={notify}
-            onDirtyChange={setSettingsDirty}
-            registryPrefill={registryPrefill}
-            onCredentialsSaved={scanRegistry}
-            onHostsChanged={() => { fetchHealth(); fetchContainers() }}
-            containers={containers}
-          />
+          <Suspense fallback={
+            <Stack align="center" justify="center" className="py-16">
+              <Loader variant="inline" label="Loading settings…" />
+            </Stack>
+          }>
+            <SettingsPage
+              onBack={openHome}
+              onSaved={onSettingsSaved}
+              onTestEmail={testEmail}
+              notify={notify}
+              onDirtyChange={setSettingsDirty}
+              registryPrefill={registryPrefill}
+              onCredentialsSaved={scanRegistry}
+              onHostsChanged={() => { fetchHealth(); fetchContainers() }}
+              containers={containers}
+            />
+          </Suspense>
         </Container>
       ) : (
       <Container as="main" maxWidth="max-w-[1400px]" className="py-4 md:py-6">
@@ -252,9 +297,7 @@ const App = () => {
           onSearch={setSearch}
           filterOutdated={filterOutdated}
           onFilterOutdated={setFilterOutdated}
-          hosts={hosts}
           hostFilter={hostFilter}
-          onHostFilter={setHostFilter}
           onScan={triggerScan}
           onUpdateSelected={() => setConfirmSel(true)}
           onUpdateAll={() => setConfirmAll(true)}
@@ -269,7 +312,8 @@ const App = () => {
           title="Containers"
           headingLevel={2}
           padded={false}
-          className="overflow-hidden"
+          // Compact header: less padding than xedonium's px-5 py-3, slightly smaller title.
+          className="overflow-hidden [&>header]:!px-4 [&>header]:!py-1.5 [&>header_h2]:!text-[13px]"
           actions={
             <Flex align="center" gap={2}>
               <HelperText as="span" className="tabular-nums">
@@ -279,6 +323,18 @@ const App = () => {
             </Flex>
           }
         >
+
+          {/* Host filter - only once more than one Docker host is added */}
+          {multiHost && (
+            <HostTabs
+              hosts={hosts}
+              counts={hostCounts}
+              total={matching.length}
+              value={hostFilter}
+              onChange={setHostFilter}
+              className="px-2"
+            />
+          )}
 
           <ContainerTable
             containers={visible}
@@ -313,18 +369,21 @@ const App = () => {
       </Container>
       )}
 
-      {/* Footer */}
-      <Container as="footer" maxWidth="max-w-[1400px]" className="py-4 text-center text-xs text-app-muted">
+      {/* Footer - mt-auto keeps it on the bottom edge when the page is short
+          (on Settings, just above the fixed save bar) instead of under the content. */}
+      <Container as="footer" maxWidth="max-w-[1400px]" className="mt-auto py-3 text-left text-xs text-app-muted">
         DockRadar{health?.version && ` v${health.version}`}
       </Container>
 
       {/* ── Dialogs ── */}
 
       {showKeyPrompt && (
-        <ApiKeyPrompt
-          hadKey={authNeeded?.hadKey}
-          onClose={() => { keyPromptDismissedRef.current = true; setShowKeyPrompt(false) }}
-        />
+        <Suspense fallback={null}>
+          <ApiKeyPrompt
+            hadKey={authNeeded?.hadKey}
+            onClose={() => { keyPromptDismissedRef.current = true; setShowKeyPrompt(false) }}
+          />
+        </Suspense>
       )}
 
       {/* Leaving Settings with unsaved changes */}
@@ -387,85 +446,97 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Compose update - edit file then run */}
       {confirmCompose && (
-        <ComposeUpdateDialog
-          container={confirmCompose}
-          onConfirm={(c) => { composeUpdateOne(c); setConfirmCompose(null) }}
-          onCancel={() => setConfirmCompose(null)}
-        />
+        <Suspense fallback={null}>
+          <ComposeUpdateDialog
+            container={confirmCompose}
+            onConfirm={(c) => { composeUpdateOne(c); setConfirmCompose(null) }}
+            onCancel={() => setConfirmCompose(null)}
+          />
+        </Suspense>
       )}
 
       {/* Scan error details */}
       {errorDetail && (
-        <ErrorDetailDialog
-          container={errorDetail}
-          onClose={() => setErrorDetail(null)}
-          onAddCredentials={(host, image) => {
-            setErrorDetail(null)
-            setRegistryPrefill({ host, image })
-            openSettings()
-          }}
-        />
+        <Suspense fallback={null}>
+          <ErrorDetailDialog
+            container={errorDetail}
+            onClose={() => setErrorDetail(null)}
+            onAddCredentials={(host, image) => {
+              setErrorDetail(null)
+              setRegistryPrefill({ host, image })
+              openSettings()
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Container detail drawer */}
       {detail && (
-        <ContainerDetailDrawer
-          name={detail.name}
-          hostId={detail.host_id}
-          hostName={multiHost ? detail.host_name : undefined}
-          container={detailContainer}
-          association={detailAssoc}
-          composeCli={health?.compose_cli}
-          isBusy={isBusy}
-          onClose={() => setDetail(null)}
-          onDirectUpdate={c => { setDetail(null); setConfirmUpdate(c) }}
-          onComposeUpdate={c => { setDetail(null); setConfirmCompose(c) }}
-          onScan={c => scanOne(c)}
-          isScanning={scanningKeys.has(detailKey)}
-          onAddCredentials={(host, image) => {
-            setDetail(null)
-            setRegistryPrefill({ host, image })
-            openSettings()
-          }}
-          onLinkCompose={() => { setLinkContainer(detailContainer); setDetail(null) }}
-          onEditCompose={() => {
-            if (detailAssoc) setEditFile({ file_id: detailAssoc.file_id, filename: detailAssoc.filename })
-            setDetail(null)
-          }}
-        />
+        <Suspense fallback={null}>
+          <ContainerDetailDrawer
+            name={detail.name}
+            hostId={detail.host_id}
+            hostName={multiHost ? detail.host_name : undefined}
+            container={detailContainer}
+            association={detailAssoc}
+            composeCli={health?.compose_cli}
+            isBusy={isBusy}
+            onClose={() => setDetail(null)}
+            onDirectUpdate={c => { setDetail(null); setConfirmUpdate(c) }}
+            onComposeUpdate={c => { setDetail(null); setConfirmCompose(c) }}
+            onScan={c => scanOne(c)}
+            isScanning={scanningKeys.has(detailKey)}
+            onAddCredentials={(host, image) => {
+              setDetail(null)
+              setRegistryPrefill({ host, image })
+              openSettings()
+            }}
+            onLinkCompose={() => { setLinkContainer(detailContainer); setDetail(null) }}
+            onEditCompose={() => {
+              if (detailAssoc) setEditFile({ file_id: detailAssoc.file_id, filename: detailAssoc.filename })
+              setDetail(null)
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Link a container to a compose file (focused) */}
       {linkContainer && (
-        <ComposeLinkDialog
-          container={linkContainer}
-          onClose={() => setLinkContainer(null)}
-          onLinked={() => { fetchAssociations(); setLinkContainer(null) }}
-          onOpenManager={() => { setLinkContainer(null); setShowCompose(true) }}
-        />
+        <Suspense fallback={null}>
+          <ComposeLinkDialog
+            container={linkContainer}
+            onClose={() => setLinkContainer(null)}
+            onLinked={() => { fetchAssociations(); setLinkContainer(null) }}
+            onOpenManager={() => { setLinkContainer(null); setShowCompose(true) }}
+          />
+        </Suspense>
       )}
 
       {/* Edit a linked compose file (focused) */}
       {editFile && (
-        <Modal
-          title={`Edit ${editFile.filename}`}
-          size="xl"
-          onClose={() => setEditFile(null)}
-          ariaLabel={`Edit ${editFile.filename}`}
-        >
-          <ComposeFileEditor
-            file={editFile}
-            onSave={() => { fetchAssociations(); setEditFile(null) }}
-          />
-        </Modal>
+        <Suspense fallback={null}>
+          <Modal
+            title={`Edit ${editFile.filename}`}
+            size="xl"
+            onClose={() => setEditFile(null)}
+            ariaLabel={`Edit ${editFile.filename}`}
+          >
+            <ComposeFileEditor
+              file={editFile}
+              onSave={() => { fetchAssociations(); setEditFile(null) }}
+            />
+          </Modal>
+        </Suspense>
       )}
 
       {/* Compose Manager */}
       {showCompose && (
-        <ComposeManager
-          containers={containers}
-          onClose={() => { setShowCompose(false); fetchAssociations() }}
-        />
+        <Suspense fallback={null}>
+          <ComposeManager
+            containers={containers}
+            onClose={() => { setShowCompose(false); fetchAssociations() }}
+          />
+        </Suspense>
       )}
 
       {/* Toasts */}

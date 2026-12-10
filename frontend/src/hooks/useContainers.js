@@ -28,6 +28,9 @@ export function useContainers() {
   // compose associations: { containerKey -> { file_id, service_name, filename, host_id } }
   const [associations, setAssociations]   = useState({})
   const pollRef                        = useRef(null)
+  // Health refreshes in flight: the 30 s timer skips a tick while one is
+  // still waiting, so a slow network doesn't pile up requests.
+  const healthInFlightRef              = useRef(0)
   const toastTimersRef                 = useRef(new Map())  // id → timeout
 
   // ── Toast helpers - stacked, max 4, independent timers ────────────────────
@@ -45,15 +48,20 @@ export function useContainers() {
 
   // ── Fetch health ──────────────────────────────────────────────────────────
   const fetchHealth = useCallback(async () => {
+    healthInFlightRef.current++
     try {
-      const h = await api.health()
-      setHealth(h)
-    } catch {
-      setHealth(null)
+      try {
+        const h = await api.health()
+        setHealth(h)
+      } catch {
+        setHealth(null)
+      }
+      try {
+        setHosts((await hostsApi.list()).hosts ?? [])
+      } catch { /* keep the last list */ }
+    } finally {
+      healthInFlightRef.current--
     }
-    try {
-      setHosts((await hostsApi.list()).hosts ?? [])
-    } catch { /* keep the last list */ }
   }, [])
 
   // ── Fetch containers ──────────────────────────────────────────────────────
@@ -81,7 +89,10 @@ export function useContainers() {
   // ── Poll scan status while busy ───────────────────────────────────────────
   const startPolling = useCallback(() => {
     if (pollRef.current) return
+    let inFlight = false   // skip ticks while the last status call is still waiting
     pollRef.current = setInterval(async () => {
+      if (inFlight) return
+      inFlight = true
       try {
         const s = await api.scanStatus()
         setScanStatus(s)
@@ -92,7 +103,9 @@ export function useContainers() {
           await fetchHealth()
           setUpdatingKeys(new Set())
         }
-      } catch { /* ignore */ }
+      } catch { /* ignore */ } finally {
+        inFlight = false
+      }
     }, 1500)
   }, [fetchContainers, fetchHealth])
 
@@ -110,7 +123,9 @@ export function useContainers() {
       setInitialLoading(false)
     })()
     // Refresh health every 30s
-    const hInterval = setInterval(fetchHealth, 30_000)
+    const hInterval = setInterval(() => {
+      if (healthInFlightRef.current === 0) fetchHealth()
+    }, 30_000)
     const timers = toastTimersRef.current
     return () => {
       clearInterval(hInterval)

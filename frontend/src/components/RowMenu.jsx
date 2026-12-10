@@ -2,7 +2,7 @@ import ActionMenu from 'xedonium/ActionMenu'
 import MoreVerticalIcon from 'xedonium/icons/MoreVertical'
 
 /** Per-row ⋮ actions menu (xedonium ActionMenu: portalled, flips near viewport edges). */
-const RowMenu = ({ container: c, hasCompose, isBusy, isScanning, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onScan }) => {
+const RowMenu = ({ container: c, hasCompose, composeService, composeUnavailable, isBusy, isScanning, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onScan }) => {
   const outdated = c.update_status === 'update_available'
   // An offline host's agent can't act; only the details stay available.
   const offline = c.host_online === false
@@ -15,7 +15,15 @@ const RowMenu = ({ container: c, hasCompose, isBusy, isScanning, onConfirmUpdate
       disabled: isBusy || isScanning,
       onClick: () => onScan(c),
     },
-    hasCompose && { key: 'compose', label: 'Update via compose', onClick: () => onComposeUpdate && onComposeUpdate(c) },
+    hasCompose && {
+      key: 'compose',
+      label: 'Update via compose',
+      description: composeUnavailable
+        ? 'Compose CLI not available in this deployment'
+        : composeService && `Service: ${composeService}`,
+      disabled: isBusy || composeUnavailable,
+      onClick: () => onComposeUpdate && onComposeUpdate(c),
+    },
     {
       key: 'update',
       label: outdated ? 'Update (pull + recreate)' : 'Re-pull & recreate',
