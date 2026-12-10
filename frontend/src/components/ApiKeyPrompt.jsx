@@ -41,7 +41,7 @@ export default function ApiKeyPrompt({ hadKey, onClose }) {
       <Button variant="secondary" onClick={onClose} disabled={checking}>Not now</Button>
       <Button type="submit" form="api-key-form" disabled={!key.trim() || checking}>
         <KeyIcon className="h-4 w-4 shrink-0" />
-        {checking ? 'Checking…' : 'Unlock'}
+        {checking ? 'Checking key…' : 'Unlock'}
       </Button>
     </>
   )

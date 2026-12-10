@@ -73,7 +73,7 @@ const ProgressLog = ({ messages, scanning, updating, visible = false, onDismiss 
             </Flex>
 
             {/* The panel has its own full-screen button, so the viewer's is off. */}
-            <LogViewer logs={logs} label="Progress" emptyText="Starting…" fullScreenButton={false}
+            <LogViewer logs={logs} label="Progress" emptyText={scanning ? 'Starting the scan…' : 'Starting the update…'} fullScreenButton={false}
               fontSize={12} height="100%"
               className="m-4 min-h-0 flex-1 [&>div:last-child]:flex-1" />
 

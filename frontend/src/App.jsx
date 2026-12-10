@@ -26,6 +26,17 @@ import HelperText from 'xedonium/HelperText'
 // Screens and dialogs that aren't on the first paint load as separate chunks,
 // so the container list shows sooner. They're fetched in the background once
 // the app is up, so opening one later doesn't wait on the network.
+// Shown while a dialog's code is still downloading. It is normally prefetched
+// when the browser is idle, but on a slow link the click can come first.
+function Opening({ what }) {
+  return (
+    <Stack gap={0} className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] items-center">
+      <Loader variant="inline" label={`Opening ${what}…`}
+        className="border border-app-border bg-app-card px-4 py-2 shadow-lg" />
+    </Stack>
+  )
+}
+
 const lazyChunks = {
   ApiKeyPrompt:          () => import('./components/ApiKeyPrompt'),
   ComposeFileEditor:     () => import('./components/ComposeFileEditor'),
@@ -289,6 +300,8 @@ const App = () => {
         {/* Toolbar */}
         <Toolbar
           isBusy={isBusy}
+          busyLabel={scanStatus?.scanning ? 'Scanning…'
+            : scanStatus?.updating || updatingKeys.size > 0 ? 'Updating…' : 'Starting…'}
           selectedCount={selectedCount}
           outdatedCount={outdatedCount}
           visibleCount={visible.length}
@@ -378,7 +391,7 @@ const App = () => {
       {/* ── Dialogs ── */}
 
       {showKeyPrompt && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="sign-in" />}>
           <ApiKeyPrompt
             hadKey={authNeeded?.hadKey}
             onClose={() => { keyPromptDismissedRef.current = true; setShowKeyPrompt(false) }}
@@ -446,7 +459,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Compose update - edit file then run */}
       {confirmCompose && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose update" />}>
           <ComposeUpdateDialog
             container={confirmCompose}
             onConfirm={(c) => { composeUpdateOne(c); setConfirmCompose(null) }}
@@ -457,7 +470,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Scan error details */}
       {errorDetail && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="error details" />}>
           <ErrorDetailDialog
             container={errorDetail}
             onClose={() => setErrorDetail(null)}
@@ -472,7 +485,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Container detail drawer */}
       {detail && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="container details" />}>
           <ContainerDetailDrawer
             name={detail.name}
             hostId={detail.host_id}
@@ -502,7 +515,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Link a container to a compose file (focused) */}
       {linkContainer && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose link" />}>
           <ComposeLinkDialog
             container={linkContainer}
             onClose={() => setLinkContainer(null)}
@@ -514,7 +527,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Edit a linked compose file (focused) */}
       {editFile && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose file editor" />}>
           <Modal
             title={`Edit ${editFile.filename}`}
             size="xl"
@@ -531,7 +544,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Compose Manager */}
       {showCompose && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose files" />}>
           <ComposeManager
             containers={containers}
             onClose={() => { setShowCompose(false); fetchAssociations() }}

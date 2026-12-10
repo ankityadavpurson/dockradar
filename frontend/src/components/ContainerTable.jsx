@@ -4,7 +4,6 @@ import BoxIcon from 'xedonium/icons/Box'
 import DataGrid from 'xedonium/DataGrid'
 import Loader from 'xedonium/Loader'
 import ShieldCheckIcon from 'xedonium/icons/ShieldCheck'
-import Skeleton from 'xedonium/Skeleton'
 import TagIcon from 'xedonium/icons/Tag'
 import TextLink from 'xedonium/TextLink'
 import Chip from 'xedonium/Chip'
@@ -166,10 +165,7 @@ function ContainerCard({
         {isUpdating
           ? <UpdatingPill />
           : refreshing
-            ? (<>
-                <Skeleton className="h-4 w-20" />
-                <Skeleton className="h-5 w-24" />
-              </>)
+            ? <CheckingPill label="Checking registry…" />
             : (<>
                 <VersionCheckCell container={c} />
                 <StatusPill status={c.update_status} errorMessage={c.error_message}
@@ -208,11 +204,21 @@ export function StatusPill({ status, errorMessage, onShowError }) {
   )
 }
 
+/** Shown in a row while its image is being checked against the registry. */
+export function CheckingPill({ label = 'Scanning…' }) {
+  return (
+    <Pill color="secondary">
+      <Loader variant="spinner" size='sm' label="Checking this image against its registry" />
+      {label}
+    </Pill>
+  )
+}
+
 /** Shown in a row whose image is currently being pulled + recreated. */
 export function UpdatingPill() {
   return (
     <Pill color="warning">
-      <Loader variant="spinner" size='sm' />
+      <Loader variant="spinner" size='sm' label="Pulling the new image and recreating the container" />
       Updating…
     </Pill>
   )
@@ -310,7 +316,7 @@ export default function ContainerTable({
       render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <span className="text-[13px] text-app-muted">-</span>
         : scanning || scanningKeys.has(containerKey(c))
-          ? <Skeleton className="h-4 w-20" />
+          ? <span className="text-[13px] text-app-muted">Checking registry…</span>
           : <VersionCheckCell container={c} />),
     },
     {
@@ -319,7 +325,7 @@ export default function ContainerTable({
       render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <UpdatingPill />
         : scanning || scanningKeys.has(containerKey(c))
-          ? <Skeleton className="h-5 w-24" />
+          ? <CheckingPill />
           : <StatusPill status={c.update_status} errorMessage={c.error_message}
               onShowError={() => onShowError && onShowError(c)} />),
     },
