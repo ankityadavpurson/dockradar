@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Alert from 'xedonium/Alert'
 import Badge from 'xedonium/Badge'
 import BodyText from 'xedonium/BodyText'
@@ -57,18 +57,27 @@ export default function HostsCard({ notify, onChanged }) {
   const [enrolment, setEnrolment] = useState(null)  // answer of create / rotate-token
   const [confirm, setConfirm] = useState(null)      // { kind: 'remove' | 'rotate', host }
 
+  // Loads in flight: the 15 s timer skips a tick while one is still waiting.
+  const inFlightRef = useRef(0)
+
   const load = useCallback(async () => {
     setLoadError(null)
+    inFlightRef.current++
     try {
       setHosts((await hostsApi.list()).hosts)
     } catch (e) {
       setLoadError(e.message)
+    } finally {
+      inFlightRef.current--
     }
   }, [])
 
   useEffect(() => {
     load()
-    const t = setInterval(load, 15_000)   // online state and last seen
+    // online state and last seen
+    const t = setInterval(() => {
+      if (inFlightRef.current === 0) load()
+    }, 15_000)
     return () => clearInterval(t)
   }, [load])
 
