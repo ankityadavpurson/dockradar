@@ -190,7 +190,7 @@ func (c *Core) UpdateSelected(ctx context.Context, ids, byName []string) (map[st
 	if !c.beginUpdate(hosts...) {
 		return nil, errf(http.StatusConflict, msgUpdateBusy)
 	}
-	c.bg(func() { c.runUpdates(targets, hosts) })
+	c.bg(func() { c.runUpdates(targets, hosts, nil) })
 	return map[string]any{
 		"message":    fmt.Sprintf("Update started for %d container(s).", len(targets)),
 		"containers": names(targets), "poll": "/api/scan/status",
@@ -242,7 +242,7 @@ func (c *Core) UpdateAll(ctx context.Context) (map[string]any, error) {
 	if !c.beginUpdate(hosts...) {
 		return nil, errf(http.StatusConflict, msgUpdateBusy)
 	}
-	c.bg(func() { c.runUpdates(targets, hosts) })
+	c.bg(func() { c.runUpdates(targets, hosts, nil) })
 	return map[string]any{
 		"message":    fmt.Sprintf("Update started for %d outdated container(s).", len(targets)),
 		"containers": names(targets), "poll": "/api/scan/status",
@@ -250,8 +250,9 @@ func (c *Core) UpdateAll(ctx context.Context) (map[string]any, error) {
 }
 
 // runUpdates updates containers one at a time, then rescans. The caller
-// has claimed the update flag of hosts.
-func (c *Core) runUpdates(targets []Container, hosts []string) {
+// has claimed the update flag of hosts. modes is set for auto-updates: the
+// auto-update mode of each target by autoKey (compose or pull).
+func (c *Core) runUpdates(targets []Container, hosts []string, modes map[string]string) {
 	ctx := context.Background()
 	c.clearProgress()
 	total := len(targets)
@@ -273,11 +274,19 @@ func (c *Core) runUpdates(targets []Container, hosts []string) {
 			for _, j := range jobs {
 				ct := j.ct
 				prefix := c.label(ct.HostName, ct.Name)
-				c.Log.Info("updating container", "n", j.n, "of", total, "container", ct.Name, "host", ct.HostID)
-				c.say(prefix + fmt.Sprintf("Starting update %d/%d: %s", j.n, total, ct.Name))
+				kind := "update"
+				if modes != nil {
+					kind = "auto-update"
+				}
+				c.Log.Info("updating container", "n", j.n, "of", total, "container", ct.Name, "host", ct.HostID, "kind", kind)
+				c.say(prefix + fmt.Sprintf("Starting %s %d/%d: %s", kind, j.n, total, ct.Name))
 				a, err := c.Hosts.Agent(ct.HostID)
 				if err != nil {
 					c.say(prefix + "✗ " + agentErr(err).Error())
+					continue
+				}
+				if modes[autoKey(ct.HostID, ct.Name)] == AutoCompose {
+					c.composeJob(ctx, a, ct, prefix)
 					continue
 				}
 				res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository,
@@ -443,12 +452,20 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 		return nil, errf(http.StatusBadRequest, "No compose project found for '%s'. Associate a compose file "+
 			"(/api/compose/associate), or ensure its compose file is readable by DockRadar.", name)
 	}
-	req := protocol.ComposeUpdateRequest{Name: name, Mode: t.mode, Service: t.service,
+	req, repo := c.composeRequest(name, t, ctp)
+	c.bg(func() { c.runComposeUpdate(hostID, req, repo) })
+	return map[string]any{"message": fmt.Sprintf("Compose update started for '%s'.", name), "poll": "/api/scan/status"}, nil
+}
+
+// composeRequest builds a compose update of a container's service (ct is
+// nil when the container doesn't exist any more). repo is its image
+// repository, when known.
+func (c *Core) composeRequest(name string, t *composeTarget, ct *Container) (req protocol.ComposeUpdateRequest, repo string) {
+	req = protocol.ComposeUpdateRequest{Name: name, Mode: t.mode, Service: t.service,
 		TimeoutSeconds: c.Settings.Int("COMPOSE_TIMEOUT")}
-	repo := ""
-	if ctp != nil {
+	if ct != nil {
 		repo = ct.Repository
-		if ch, ok := c.checkOf(ct); ok && ch.latest != "" && ch.latest != "unknown" && ch.latest != ct.Tag && !ct.pinnedByDigest() {
+		if ch, ok := c.checkOf(*ct); ok && ch.latest != "" && ch.latest != "unknown" && ch.latest != ct.Tag && !ct.pinnedByDigest() {
 			req.TargetImage = ct.Repository + ":" + ch.latest
 		}
 		req.Auth = c.Creds.AuthFor(ct.Repository)
@@ -462,8 +479,28 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 			}
 		}
 	}
-	c.bg(func() { c.runComposeUpdate(hostID, req, repo) })
-	return map[string]any{"message": fmt.Sprintf("Compose update started for '%s'.", name), "poll": "/api/scan/status"}, nil
+	return req, repo
+}
+
+// composeJob runs a compose update of one container within runUpdates.
+func (c *Core) composeJob(ctx context.Context, a agents.Agent, ct Container, prefix string) {
+	t := c.resolveCompose(ct.HostID, ct.Name, &ct)
+	if t == nil {
+		c.say(prefix + "✗ No compose project found any more - skipped. Associate a compose file, or switch auto-update to pull + recreate.")
+		c.Log.Warn("auto-update skipped: no compose project", "container", ct.Name, "host", ct.HostID)
+		return
+	}
+	req, _ := c.composeRequest(ct.Name, t, &ct)
+	res, err := a.ComposeUpdate(ctx, req, func(msg string) { c.say(prefix + msg) })
+	switch {
+	case err != nil:
+		c.say(prefix + "✗ Compose update failed: " + agentErr(err).Error())
+	case res.Success:
+		c.say(prefix + "✓ Compose update complete.")
+	default:
+		c.say(prefix + "✗ Compose update failed: " + res.Message)
+		c.Log.Warn("compose update failed", "container", ct.Name, "host", ct.HostID, "error", res.Message)
+	}
 }
 
 func (c *Core) runComposeUpdate(hostID string, req protocol.ComposeUpdateRequest, repo string) {

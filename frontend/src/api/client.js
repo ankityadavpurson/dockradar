@@ -92,6 +92,8 @@ export const api = {
   updateOne:        (c)          => request('POST',   cpath(c, '/update')),
   updateSelected:   (ids)        => request('POST',   '/update/selected', { ids }),
   updateAll:        ()           => request('POST',   '/update/all'),
+  /** mode: 'off' | 'pull' | 'compose' - applied after each scan that finds a new image. */
+  setAutoUpdate:    (c, mode)    => request('PUT',    cpath(c, '/auto-update'), { mode }),
 }
 
 // Settings (values saved here override the env file)

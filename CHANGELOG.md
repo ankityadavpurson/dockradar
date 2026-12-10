@@ -9,6 +9,15 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Auto-update per container.** *Enable auto-update* in the row's ⋮ menu asks
+  how to apply new images - *Pull + recreate*, or *Via compose* for containers
+  with a compose project; *Disable auto-update* asks to confirm.
+  After each scheduled, startup or manual scan, outdated containers with
+  auto-update on are updated; an update that fails is retried at the next
+  scan, not in a loop. Rows show an **Auto** badge. API:
+  `PUT /api/containers/{name}/auto-update`.
+
 ## [14.0.0] - 2026-12-09
 
 DockRadar 14 is a rewrite of the backend in Go, and watches containers on any

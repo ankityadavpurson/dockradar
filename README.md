@@ -207,6 +207,7 @@ All routes are under `/api` and need `X-Api-Key` when `API_KEY` is set (except `
 - `GET /containers`, `GET /containers/{name}`, `GET /containers/{name}/details`, `DELETE /containers/{name}`
 - `POST /scan`, `GET /scan/status`
 - `POST /containers/{name}/update`, `POST /update/selected` (`{"ids": [...]}`), `POST /update/all`
+- `PUT /containers/{name}/auto-update` (`{"mode": "off" | "pull" | "compose"}`)
 - `GET /registries`, `PUT|DELETE /registries/{host}`, `POST /registries/test`
 - `GET|POST /compose`, `GET|PUT|DELETE /compose/{file_id}`, `GET /compose/{file_id}/content`, `GET /compose/{file_id}/download`
 - `GET /compose/associations`, `POST /compose/associate`, `DELETE /compose/associate/{name}`

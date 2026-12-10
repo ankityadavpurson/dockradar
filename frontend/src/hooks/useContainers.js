@@ -251,6 +251,24 @@ export function useContainers() {
     }
   }, [notify])
 
+  // ── Auto-update ───────────────────────────────────────────────────────────
+  /** Turn a container's auto-update on ('pull' | 'compose') or 'off'; patches its row. */
+  const setAutoUpdate = useCallback(async (target, mode) => {
+    const key = containerKey(target)
+    try {
+      const updated = await api.setAutoUpdate(target, mode)
+      setContainers(prev => prev.map(c => (containerKey(c) === key ? updated : c)))
+      notify(mode === 'off'
+        ? `${target.name}: auto-update off`
+        : `${target.name}: auto-update on (${mode === 'compose' ? 'via compose' : 'pull + recreate'}) - applied after each scan`,
+      'success')
+      return updated
+    } catch (e) {
+      notify(e.message, 'error')
+      return null
+    }
+  }, [notify])
+
   /** Rescan every container whose image comes from `host` (after its credentials change). */
   const scanRegistry = useCallback(async (host) => {
     const targets = containers.filter(c => registryHostOf(c.repository) === host)
@@ -336,6 +354,7 @@ export function useContainers() {
     triggerScan,
     scanOne,
     scanRegistry,
+    setAutoUpdate,
     updateOne,
     updateSelected,
     updateAll,

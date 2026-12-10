@@ -9,6 +9,7 @@ import Stack from 'xedonium/Stack'
 import radarLoader from '../assets/radar-loader.svg'
 import { AUTH_REQUIRED_EVENT, containerKey } from './api/client'
 import ConfirmDialog from './components/ConfirmDialog'
+import AutoUpdateDialog from './components/AutoUpdateDialog'
 import ContainerTable from './components/ContainerTable'
 import Header from './components/Header'
 import HostTabs from './components/HostTabs'
@@ -68,7 +69,7 @@ const App = () => {
   const {
     containers, scanStatus, health,
     selected, loading, initialLoading, isBusy, error, toasts, dismissToast, updatingKeys,
-    scanningKeys, scanOne, scanRegistry, hosts,
+    scanningKeys, scanOne, scanRegistry, setAutoUpdate, hosts,
     triggerScan, updateOne, updateSelected, updateAll, deleteContainer, testEmail,
     toggleSelect, selectAll, clearSelection,
     associations, fetchAssociations, composeUpdateOne,
@@ -138,6 +139,7 @@ const App = () => {
   const multiHost = hosts.length > 1
   const [confirmUpdate, setConfirmUpdate] = useState(null)  // ContainerInfo | null
   const [confirmDelete, setConfirmDelete] = useState(null)  // ContainerInfo | null
+  const [confirmAuto, setConfirmAuto]     = useState(null)  // ContainerInfo | null - auto-update on/off
   const [confirmAll, setConfirmAll] = useState(false)
   const [confirmSel, setConfirmSel] = useState(false)
   const [showCompose, setShowCompose] = useState(false)
@@ -368,6 +370,7 @@ const App = () => {
             onComposeUpdate={c => setConfirmCompose(c)}
             onShowDetails={openDetail}
             onShowError={c => setErrorDetail(c)}
+            onToggleAutoUpdate={c => setConfirmAuto(c)}
           />
         </Card>
 
@@ -424,6 +427,16 @@ If the new container doesn't stay running, the old one is restored.`}
         confirmLabel="Update"
         onConfirm={() => { updateOne(confirmUpdate); setConfirmUpdate(null) }}
         onCancel={() => setConfirmUpdate(null)}
+      />
+
+      {/* Auto-update: choose a mode to enable, or confirm disabling */}
+      <AutoUpdateDialog
+        container={confirmAuto}
+        hasCompose={!!confirmAuto && (!!associations[containerKey(confirmAuto)] || !!confirmAuto.compose)}
+        composeService={confirmAuto && (associations[containerKey(confirmAuto)]?.service_name || confirmAuto.compose?.service)}
+        composeUnavailable={health?.compose_cli === false}
+        onConfirm={(c, mode) => { setAutoUpdate(c, mode); setConfirmAuto(null) }}
+        onCancel={() => setConfirmAuto(null)}
       />
 
       {/* Delete single */}
