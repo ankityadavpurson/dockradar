@@ -9,6 +9,14 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.4.0] - 2026-12-11
+
+### Added
+- mask secrets in logs, progress, server logs and API headers
+
+### Changed
+- mark fake secrets in redaction tests for gitleaks
+
 ## [14.3.0] - 2026-12-11
 
 ### Added
@@ -478,7 +486,8 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...HEAD
+[14.4.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...v14.4.0
 [14.3.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...v14.3.0
 [14.2.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.1.0...v14.2.0
 [14.1.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.1...v14.1.0
