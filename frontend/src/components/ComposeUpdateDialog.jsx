@@ -83,7 +83,7 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
 
   return (
     <Modal title={title} onClose={onCancel} size="lg" footer={footer} ariaLabel={`Compose update ${container.name}`}>
-      {loading && <Loader variant="inline" label="Checking for updates…" className="justify-center py-6" />}
+      {loading && <Loader variant="inline" label="Preparing the compose file changes…" className="justify-center py-6" />}
 
       {error && <Alert tone="danger"><span className="break-words">{error}</span></Alert>}
 

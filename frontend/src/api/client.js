@@ -92,6 +92,8 @@ export const api = {
   updateOne:        (c)          => request('POST',   cpath(c, '/update')),
   updateSelected:   (ids)        => request('POST',   '/update/selected', { ids }),
   updateAll:        ()           => request('POST',   '/update/all'),
+  /** mode: 'off' | 'pull' | 'compose' - applied after each scan that finds a new image. */
+  setAutoUpdate:    (c, mode)    => request('PUT',    cpath(c, '/auto-update'), { mode }),
 }
 
 // Settings (values saved here override the env file)
@@ -147,4 +149,13 @@ export const hostsApi = {
   update:      (id, values)      => request('PATCH',  `/hosts/${encodeURIComponent(id)}`, values),
   remove:      (id)              => request('DELETE', `/hosts/${encodeURIComponent(id)}`),
   rotateToken: (id)              => request('POST',   `/hosts/${encodeURIComponent(id)}/rotate-token`),
+}
+
+// Webhooks that update the containers running one image. Creating one or
+// rotating its token returns the token once, with ready-to-paste calls.
+export const webhooksApi = {
+  list:        ()                => request('GET',    '/webhooks'),
+  create:      (name, image)     => request('POST',   '/webhooks', { name, image }),
+  remove:      (id)              => request('DELETE', `/webhooks/${encodeURIComponent(id)}`),
+  rotateToken: (id)              => request('POST',   `/webhooks/${encodeURIComponent(id)}/rotate-token`),
 }

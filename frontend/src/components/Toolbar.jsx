@@ -13,7 +13,7 @@ import Stack from 'xedonium/Stack'
 import { BTN, ICON, INPUT, SEP } from './compact'
 
 export default function Toolbar({
-  isBusy, selectedCount, outdatedCount, visibleCount, totalCount,
+  isBusy, busyLabel = 'Working…', selectedCount, outdatedCount, visibleCount, totalCount,
   search, onSearch, filterOutdated, onFilterOutdated,  showFirstRunHint,
   hostFilter = '',
   onScan, onUpdateSelected, onUpdateAll, onSelectAll, onClearSelection, onOpenCompose,
@@ -27,7 +27,7 @@ export default function Toolbar({
 
       <Button onClick={onScan} disabled={isBusy} className={`${BTN} mr-1`}>
         <RefreshCwIcon className={`${ICON} ${isBusy ? 'animate-spin' : ''}`} />
-        {isBusy ? 'Working…' : runText}
+        {isBusy ? busyLabel : runText}
       </Button>
 
       <Divider orientation="vertical" className={SEP} />

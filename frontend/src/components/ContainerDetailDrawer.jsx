@@ -219,7 +219,7 @@ export default function ContainerDetailDrawer({
         : savedCreds ? `${registryHost} · signed in` : registryHost,
       content: (<>
         <KV k="registry" v={registryHost} />
-        <KV k="sign-in" v={registries === null ? '…'
+        <KV k="sign-in" v={registries === null ? 'checking saved credentials…'
           : savedCreds?.locked ? `saved token for ${savedCreds.username} can’t be decrypted`
           : savedCreds ? `credentials saved for ${savedCreds.username}` : 'no credentials saved'} />
         {needsAuth && (
@@ -344,7 +344,7 @@ export default function ContainerDetailDrawer({
           )}
 
           {!data && !error && (
-            <Loader variant="inline" label="Loading…" className="justify-center py-8" />
+            <Loader variant="inline" label="Loading container details…" className="justify-center py-8" />
           )}
 
           {data && (

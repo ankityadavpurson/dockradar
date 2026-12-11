@@ -104,7 +104,8 @@ type Core struct {
 	pushed   map[string]bool // hosts whose agent pushes changes (no polling needed)
 	checks   map[checkKey]check
 	lastScan string
-	notified map[string]bool // "host\x00name\x00latest"
+	notified map[string]bool   // "host\x00name\x00latest"
+	auto     map[string]string // auto-update mode by "host\x00name"
 
 	refreshMu sync.Mutex
 	wg        sync.WaitGroup
@@ -122,6 +123,7 @@ func New(d Deps) *Core {
 	n.pushed = map[string]bool{}
 	n.checks = map[checkKey]check{}
 	n.notified = map[string]bool{}
+	n.auto = map[string]string{}
 	n.bg = func(f func()) {
 		n.wg.Add(1)
 		go func() { defer n.wg.Done(); f() }()
@@ -194,12 +196,17 @@ func (c *Core) Restore(ctx context.Context) error {
 	}
 	rows.Close()
 
+	auto, err := c.restoreAuto(ctx)
+	if err != nil {
+		return err
+	}
+
 	last, _, err := c.DB.GetMeta(ctx, "last_scan")
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
-	c.snaps, c.checks, c.notified, c.lastScan = snaps, checks, notified, last
+	c.snaps, c.checks, c.notified, c.auto, c.lastScan = snaps, checks, notified, auto, last
 	c.mu.Unlock()
 	return nil
 }
@@ -343,6 +350,11 @@ func (c *Core) ForgetHost(hostID string) {
 	for k := range c.notified {
 		if strings.HasPrefix(k, hostID+"\x00") {
 			delete(c.notified, k)
+		}
+	}
+	for k := range c.auto {
+		if strings.HasPrefix(k, hostID+"\x00") {
+			delete(c.auto, k)
 		}
 	}
 	c.mu.Unlock()
@@ -504,6 +516,7 @@ type ContainerOut struct {
 	HostID         string      `json:"host_id"`
 	HostName       string      `json:"host_name"`
 	HostOnline     bool        `json:"host_online"`
+	AutoUpdate     string      `json:"auto_update"` // off | pull | compose
 }
 
 func strPtr(s string) *string {
@@ -524,7 +537,7 @@ func (c *Core) out(ct Container) ContainerOut {
 	o := ContainerOut{
 		ID: ct.ID, ShortID: shortID(ct.ID), Name: ct.Name, ImageName: ct.Image, Repository: ct.Repository,
 		Tag: ct.Tag, Status: ct.State, UpdateStatus: registry.StatusUnknown, LocalDigest: strPtr(ct.LocalDigest),
-		HostID: ct.HostID, HostName: ct.HostName,
+		HostID: ct.HostID, HostName: ct.HostName, AutoUpdate: c.autoMode(ct.HostID, ct.Name),
 	}
 	if h, _, ok := c.Hosts.Get(ct.HostID); ok {
 		o.HostOnline = h.Online

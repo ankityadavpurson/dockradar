@@ -9,6 +9,7 @@ import Stack from 'xedonium/Stack'
 import radarLoader from '../assets/radar-loader.svg'
 import { AUTH_REQUIRED_EVENT, containerKey } from './api/client'
 import ConfirmDialog from './components/ConfirmDialog'
+import AutoUpdateDialog from './components/AutoUpdateDialog'
 import ContainerTable from './components/ContainerTable'
 import Header from './components/Header'
 import HostTabs from './components/HostTabs'
@@ -26,6 +27,17 @@ import HelperText from 'xedonium/HelperText'
 // Screens and dialogs that aren't on the first paint load as separate chunks,
 // so the container list shows sooner. They're fetched in the background once
 // the app is up, so opening one later doesn't wait on the network.
+// Shown while a dialog's code is still downloading. It is normally prefetched
+// when the browser is idle, but on a slow link the click can come first.
+function Opening({ what }) {
+  return (
+    <Stack gap={0} className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] items-center">
+      <Loader variant="inline" label={`Opening ${what}…`}
+        className="border border-app-border bg-app-card px-4 py-2 shadow-lg" />
+    </Stack>
+  )
+}
+
 const lazyChunks = {
   ApiKeyPrompt:          () => import('./components/ApiKeyPrompt'),
   ComposeFileEditor:     () => import('./components/ComposeFileEditor'),
@@ -57,7 +69,7 @@ const App = () => {
   const {
     containers, scanStatus, health,
     selected, loading, initialLoading, isBusy, error, toasts, dismissToast, updatingKeys,
-    scanningKeys, scanOne, scanRegistry, hosts,
+    scanningKeys, scanOne, scanRegistry, setAutoUpdate, hosts,
     triggerScan, updateOne, updateSelected, updateAll, deleteContainer, testEmail,
     toggleSelect, selectAll, clearSelection,
     associations, fetchAssociations, composeUpdateOne,
@@ -127,6 +139,7 @@ const App = () => {
   const multiHost = hosts.length > 1
   const [confirmUpdate, setConfirmUpdate] = useState(null)  // ContainerInfo | null
   const [confirmDelete, setConfirmDelete] = useState(null)  // ContainerInfo | null
+  const [confirmAuto, setConfirmAuto]     = useState(null)  // ContainerInfo | null - auto-update on/off
   const [confirmAll, setConfirmAll] = useState(false)
   const [confirmSel, setConfirmSel] = useState(false)
   const [showCompose, setShowCompose] = useState(false)
@@ -251,7 +264,7 @@ const App = () => {
           </Suspense>
         </Container>
       ) : (
-      <Container as="main" maxWidth="max-w-[1400px]" className="py-4 md:py-6">
+      <Container as="main" maxWidth="max-w-[1400px]" className="pt-2 pb-4 md:pt-3 md:pb-6">
 
         {/* API key missing or rejected */}
         {authNeeded && !showKeyPrompt && (
@@ -289,6 +302,8 @@ const App = () => {
         {/* Toolbar */}
         <Toolbar
           isBusy={isBusy}
+          busyLabel={scanStatus?.scanning ? 'Scanning…'
+            : scanStatus?.updating || updatingKeys.size > 0 ? 'Updating…' : 'Starting…'}
           selectedCount={selectedCount}
           outdatedCount={outdatedCount}
           visibleCount={visible.length}
@@ -355,6 +370,7 @@ const App = () => {
             onComposeUpdate={c => setConfirmCompose(c)}
             onShowDetails={openDetail}
             onShowError={c => setErrorDetail(c)}
+            onToggleAutoUpdate={c => setConfirmAuto(c)}
           />
         </Card>
 
@@ -378,7 +394,7 @@ const App = () => {
       {/* ── Dialogs ── */}
 
       {showKeyPrompt && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="sign-in" />}>
           <ApiKeyPrompt
             hadKey={authNeeded?.hadKey}
             onClose={() => { keyPromptDismissedRef.current = true; setShowKeyPrompt(false) }}
@@ -411,6 +427,16 @@ If the new container doesn't stay running, the old one is restored.`}
         confirmLabel="Update"
         onConfirm={() => { updateOne(confirmUpdate); setConfirmUpdate(null) }}
         onCancel={() => setConfirmUpdate(null)}
+      />
+
+      {/* Auto-update: choose a mode to enable, or confirm disabling */}
+      <AutoUpdateDialog
+        container={confirmAuto}
+        hasCompose={!!confirmAuto && (!!associations[containerKey(confirmAuto)] || !!confirmAuto.compose)}
+        composeService={confirmAuto && (associations[containerKey(confirmAuto)]?.service_name || confirmAuto.compose?.service)}
+        composeUnavailable={health?.compose_cli === false}
+        onConfirm={(c, mode) => { setAutoUpdate(c, mode); setConfirmAuto(null) }}
+        onCancel={() => setConfirmAuto(null)}
       />
 
       {/* Delete single */}
@@ -446,7 +472,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Compose update - edit file then run */}
       {confirmCompose && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose update" />}>
           <ComposeUpdateDialog
             container={confirmCompose}
             onConfirm={(c) => { composeUpdateOne(c); setConfirmCompose(null) }}
@@ -457,7 +483,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Scan error details */}
       {errorDetail && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="error details" />}>
           <ErrorDetailDialog
             container={errorDetail}
             onClose={() => setErrorDetail(null)}
@@ -472,7 +498,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Container detail drawer */}
       {detail && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="container details" />}>
           <ContainerDetailDrawer
             name={detail.name}
             hostId={detail.host_id}
@@ -502,7 +528,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Link a container to a compose file (focused) */}
       {linkContainer && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose link" />}>
           <ComposeLinkDialog
             container={linkContainer}
             onClose={() => setLinkContainer(null)}
@@ -514,7 +540,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Edit a linked compose file (focused) */}
       {editFile && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose file editor" />}>
           <Modal
             title={`Edit ${editFile.filename}`}
             size="xl"
@@ -531,7 +557,7 @@ If the new container doesn't stay running, the old one is restored.`}
 
       {/* Compose Manager */}
       {showCompose && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Opening what="compose files" />}>
           <ComposeManager
             containers={containers}
             onClose={() => { setShowCompose(false); fetchAssociations() }}

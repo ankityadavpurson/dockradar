@@ -20,6 +20,7 @@ import Stack from 'xedonium/Stack'
 import { associationKey, composeApi, containerKey } from '../api/client'
 import ComposeFileEditor from './ComposeFileEditor'
 import ServicePicker from './ServicePicker'
+import Loader from 'xedonium/Loader'
 import BodyText from 'xedonium/BodyText'
 import StatusDot from './StatusDot'
 
@@ -94,7 +95,7 @@ function DownloadPanel({ file, onClose }) {
         <Button variant="secondary" onClick={handleCopy} disabled={!content}
           className="flex-1">
           <CopyIcon className="h-[13px] w-[13px] shrink-0" />
-          {copied ? 'Copied!' : 'Copy to clipboard'}
+          {copied ? 'Copied!' : content === null ? 'Loading file…' : 'Copy to clipboard'}
         </Button>
       </Flex>
     </Alert>
@@ -167,6 +168,7 @@ function ContainerRow({ container, association, composeFiles, labels, showHost, 
 
 export default function ComposeManager({ containers, onClose, lastUpdatedFile }) {
   const [composeFiles, setComposeFiles] = useState([])
+  const [loaded, setLoaded] = useState(false)   // first list fetched (or failed)
   const [associations, setAssociations] = useState({})
   const [uploadKey, setUploadKey] = useState(0)
   const [uploading, setUploading] = useState(false)
@@ -189,6 +191,7 @@ export default function ComposeManager({ containers, onClose, lastUpdatedFile })
       for (const a of assocList) map[associationKey(a)] = a
       setAssociations(map)
     } catch (e) { notify(`Failed to load: ${e.message}`, true) }
+    finally { setLoaded(true) }
   }, [])
 
   useEffect(() => { refresh() }, [refresh])
@@ -344,7 +347,9 @@ export default function ComposeManager({ containers, onClose, lastUpdatedFile })
           {/* Container associations */}
           <Stack gap={1}>
             <Label className="mb-1">Container associations</Label>
-            {composeFiles.length === 0 ? (
+            {!loaded ? (
+              <Loader variant="inline" label="Loading compose files and links…" className="py-2" />
+            ) : composeFiles.length === 0 ? (
               <BodyText className="py-2 !text-app-muted">Upload a compose file above to start linking containers.</BodyText>
             ) : containers.length === 0 ? (
               <BodyText className="py-2 !text-app-muted">No containers found. Run a scan first.</BodyText>

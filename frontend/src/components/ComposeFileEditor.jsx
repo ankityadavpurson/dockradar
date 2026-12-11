@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import Loader from 'xedonium/Loader'
 import Alert from 'xedonium/Alert'
 import Button from 'xedonium/Button'
 import Card from 'xedonium/Card'
@@ -16,6 +17,7 @@ import { composeApi } from '../api/client'
  */
 export default function ComposeFileEditor({ file, onSave, onCancel }) {
   const [content, setContent] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
 
@@ -23,6 +25,7 @@ export default function ComposeFileEditor({ file, onSave, onCancel }) {
     composeApi.getContent(file.file_id)
       .then(d => setContent(d.content))
       .catch(e => setError(e.message))
+      .finally(() => setLoaded(true))
   }, [file.file_id])
 
   async function handleSave() {
@@ -62,7 +65,11 @@ export default function ComposeFileEditor({ file, onSave, onCancel }) {
 
       {error && <Alert tone="danger" className="m-3"><span className="break-words">{error}</span></Alert>}
 
-      <TextArea
+      {!loaded && (
+        <Loader variant="inline" label={`Loading ${file.filename}…`} className="justify-center py-8" />
+      )}
+
+      {loaded && <TextArea
         value={content}
         onChange={setContent}
         spellCheck={false}
@@ -70,7 +77,7 @@ export default function ComposeFileEditor({ file, onSave, onCancel }) {
         resize={false}
         aria-label={`Contents of ${file.filename}`}
         className="!border-0 !px-4 !py-3 font-mono !text-[13px] leading-relaxed"
-      />
+      />}
     </Card>
   )
 }

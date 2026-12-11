@@ -99,7 +99,7 @@ func Coerce(s *Setting, value any) (any, error) {
 	switch s.Kind {
 	case KindList:
 		var parts []string
-		for _, p := range strings.Split(str, ",") {
+		for _, p := range splitList(str) {
 			if p = strings.TrimSpace(p); p != "" {
 				parts = append(parts, p)
 			}
@@ -125,10 +125,16 @@ func Coerce(s *Setting, value any) (any, error) {
 	return str, nil
 }
 
+// splitList splits a list setting on commas and line breaks (the UI edits
+// it one name per line; the env file uses commas).
+func splitList(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' })
+}
+
 // ParseHidden turns HIDDEN_REPOSITORY into a set of lower-cased names.
 func ParseHidden(raw string) map[string]struct{} {
 	out := map[string]struct{}{}
-	for _, p := range strings.Split(raw, ",") {
+	for _, p := range splitList(raw) {
 		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
 			out[p] = struct{}{}
 		}

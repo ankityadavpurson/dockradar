@@ -190,7 +190,7 @@ func (c *Core) UpdateSelected(ctx context.Context, ids, byName []string) (map[st
 	if !c.beginUpdate(hosts...) {
 		return nil, errf(http.StatusConflict, msgUpdateBusy)
 	}
-	c.bg(func() { c.runUpdates(targets, hosts) })
+	c.bg(func() { c.runUpdates(targets, hosts, updateOpts{}) })
 	return map[string]any{
 		"message":    fmt.Sprintf("Update started for %d container(s).", len(targets)),
 		"containers": names(targets), "poll": "/api/scan/status",
@@ -242,19 +242,54 @@ func (c *Core) UpdateAll(ctx context.Context) (map[string]any, error) {
 	if !c.beginUpdate(hosts...) {
 		return nil, errf(http.StatusConflict, msgUpdateBusy)
 	}
-	c.bg(func() { c.runUpdates(targets, hosts) })
+	c.bg(func() { c.runUpdates(targets, hosts, updateOpts{}) })
 	return map[string]any{
 		"message":    fmt.Sprintf("Update started for %d outdated container(s).", len(targets)),
 		"containers": names(targets), "poll": "/api/scan/status",
 	}, nil
 }
 
-// runUpdates updates containers one at a time, then rescans. The caller
-// has claimed the update flag of hosts.
-func (c *Core) runUpdates(targets []Container, hosts []string) {
+// updateOpts says how runUpdates updates its targets.
+type updateOpts struct {
+	// modes is the update mode of each target by autoKey (AutoCompose or
+	// AutoPull); a target with none is pulled and recreated.
+	modes map[string]string
+	kind  string // progress label: "update", "auto-update", "webhook update"
+	// keepTag re-pulls each container's current tag instead of moving it
+	// to the newer tag a check found (and leaves compose files as they are).
+	keepTag bool
+}
+
+// UpdateOutcome is how the update of one container went.
+type UpdateOutcome struct {
+	Container string  `json:"container"`
+	HostID    string  `json:"host_id"`
+	HostName  string  `json:"host_name"`
+	Mode      string  `json:"mode"` // pull | compose
+	Success   bool    `json:"success"`
+	Error     *string `json:"error"`
+}
+
+// runUpdates updates containers, then rescans. The caller has claimed the
+// update flag of hosts.
+func (c *Core) runUpdates(targets []Container, hosts []string, o updateOpts) []UpdateOutcome {
+	out := c.doUpdates(targets, hosts, o)
+	if c.beginScan() {
+		c.runScan()
+	}
+	return out
+}
+
+// doUpdates updates containers one at a time per host (hosts in parallel)
+// and releases each host's update flag when its containers are done.
+func (c *Core) doUpdates(targets []Container, hosts []string, o updateOpts) []UpdateOutcome {
 	ctx := context.Background()
 	c.clearProgress()
 	total := len(targets)
+	kind := o.kind
+	if kind == "" {
+		kind = "update"
+	}
 	type job struct {
 		n  int
 		ct Container
@@ -263,6 +298,7 @@ func (c *Core) runUpdates(targets []Container, hosts []string) {
 	for i, ct := range targets {
 		byHost[ct.HostID] = append(byHost[ct.HostID], job{i + 1, ct})
 	}
+	outcomes := make([]UpdateOutcome, total)
 	// Hosts update in parallel; containers on one host one at a time.
 	var wg sync.WaitGroup
 	for _, h := range hosts {
@@ -272,21 +308,12 @@ func (c *Core) runUpdates(targets []Container, hosts []string) {
 			defer c.endUpdate(hostID)
 			for _, j := range jobs {
 				ct := j.ct
-				prefix := c.label(ct.HostName, ct.Name)
-				c.Log.Info("updating container", "n", j.n, "of", total, "container", ct.Name, "host", ct.HostID)
-				c.say(prefix + fmt.Sprintf("Starting update %d/%d: %s", j.n, total, ct.Name))
-				a, err := c.Hosts.Agent(ct.HostID)
-				if err != nil {
-					c.say(prefix + "✗ " + agentErr(err).Error())
-					continue
+				res := UpdateOutcome{Container: ct.Name, HostID: ct.HostID, HostName: ct.HostName, Mode: AutoPull}
+				if o.modes[autoKey(ct.HostID, ct.Name)] == AutoCompose {
+					res.Mode = AutoCompose
 				}
-				res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository,
-					Tag: c.target(ct), Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) { c.say(prefix + msg) })
-				if err != nil {
-					c.say(prefix + "✗ " + agentErr(err).Error())
-				} else if !res.Success && res.Error != "" {
-					c.Log.Warn("update failed", "container", ct.Name, "host", ct.HostID, "error", res.Error)
-				}
+				res.Success, res.Error = c.updateJob(ctx, ct, j.n, total, kind, res.Mode, o.keepTag)
+				outcomes[j.n-1] = res
 			}
 		}(h, byHost[h])
 	}
@@ -295,9 +322,46 @@ func (c *Core) runUpdates(targets []Container, hosts []string) {
 	for _, ct := range targets {
 		c.Registry.Invalidate(ct.Repository)
 	}
-	if c.beginScan() {
-		c.runScan()
+	return outcomes
+}
+
+// updateJob updates one container within doUpdates.
+func (c *Core) updateJob(ctx context.Context, ct Container, n, total int, kind, mode string, keepTag bool) (bool, *string) {
+	prefix := c.label(ct.HostName, ct.Name)
+	c.Log.Info("updating container", "n", n, "of", total, "container", ct.Name, "host", ct.HostID, "kind", kind)
+	c.say(prefix + fmt.Sprintf("Starting %s %d/%d: %s", kind, n, total, ct.Name))
+	a, err := c.Hosts.Agent(ct.HostID)
+	if err != nil {
+		msg := agentErr(err).Error()
+		c.say(prefix + "✗ " + msg)
+		return false, &msg
 	}
+	if mode == AutoCompose {
+		ok, msg := c.composeJob(ctx, a, ct, prefix, keepTag)
+		return ok, strPtr(msg)
+	}
+	tag := c.target(ct)
+	if keepTag {
+		tag = ct.Tag
+	}
+	res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository,
+		Tag: tag, Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) { c.say(prefix + msg) })
+	switch {
+	case err != nil:
+		msg := agentErr(err).Error()
+		c.say(prefix + "✗ " + msg)
+		return false, &msg
+	case !res.Success:
+		if res.Error != "" {
+			c.Log.Warn("update failed", "container", ct.Name, "host", ct.HostID, "error", res.Error)
+		}
+		msg := res.Error
+		if msg == "" {
+			msg = "Update failed."
+		}
+		return false, &msg
+	}
+	return true, nil
 }
 
 // Remove stops and removes a container (no recreate).
@@ -443,12 +507,21 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 		return nil, errf(http.StatusBadRequest, "No compose project found for '%s'. Associate a compose file "+
 			"(/api/compose/associate), or ensure its compose file is readable by DockRadar.", name)
 	}
-	req := protocol.ComposeUpdateRequest{Name: name, Mode: t.mode, Service: t.service,
+	req, repo := c.composeRequest(name, t, ctp, false)
+	c.bg(func() { c.runComposeUpdate(hostID, req, repo) })
+	return map[string]any{"message": fmt.Sprintf("Compose update started for '%s'.", name), "poll": "/api/scan/status"}, nil
+}
+
+// composeRequest builds a compose update of a container's service (ct is
+// nil when the container doesn't exist any more). repo is its image
+// repository, when known.
+// With keepTag the compose file keeps the tag it has.
+func (c *Core) composeRequest(name string, t *composeTarget, ct *Container, keepTag bool) (req protocol.ComposeUpdateRequest, repo string) {
+	req = protocol.ComposeUpdateRequest{Name: name, Mode: t.mode, Service: t.service,
 		TimeoutSeconds: c.Settings.Int("COMPOSE_TIMEOUT")}
-	repo := ""
-	if ctp != nil {
+	if ct != nil {
 		repo = ct.Repository
-		if ch, ok := c.checkOf(ct); ok && ch.latest != "" && ch.latest != "unknown" && ch.latest != ct.Tag && !ct.pinnedByDigest() {
+		if ch, ok := c.checkOf(*ct); !keepTag && ok && ch.latest != "" && ch.latest != "unknown" && ch.latest != ct.Tag && !ct.pinnedByDigest() {
 			req.TargetImage = ct.Repository + ":" + ch.latest
 		}
 		req.Auth = c.Creds.AuthFor(ct.Repository)
@@ -462,8 +535,33 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 			}
 		}
 	}
-	c.bg(func() { c.runComposeUpdate(hostID, req, repo) })
-	return map[string]any{"message": fmt.Sprintf("Compose update started for '%s'.", name), "poll": "/api/scan/status"}, nil
+	return req, repo
+}
+
+// composeJob runs a compose update of one container within doUpdates. It
+// returns whether it worked and, if not, why.
+func (c *Core) composeJob(ctx context.Context, a agents.Agent, ct Container, prefix string, keepTag bool) (bool, string) {
+	t := c.resolveCompose(ct.HostID, ct.Name, &ct)
+	if t == nil {
+		c.say(prefix + "✗ No compose project found any more - skipped. Associate a compose file, or switch auto-update to pull + recreate.")
+		c.Log.Warn("compose update skipped: no compose project", "container", ct.Name, "host", ct.HostID)
+		return false, "No compose project found."
+	}
+	req, _ := c.composeRequest(ct.Name, t, &ct, keepTag)
+	res, err := a.ComposeUpdate(ctx, req, func(msg string) { c.say(prefix + msg) })
+	switch {
+	case err != nil:
+		msg := "Compose update failed: " + agentErr(err).Error()
+		c.say(prefix + "✗ " + msg)
+		return false, msg
+	case res.Success:
+		c.say(prefix + "✓ Compose update complete.")
+		return true, ""
+	default:
+		c.say(prefix + "✗ Compose update failed: " + res.Message)
+		c.Log.Warn("compose update failed", "container", ct.Name, "host", ct.HostID, "error", res.Message)
+		return false, "Compose update failed: " + res.Message
+	}
 }
 
 func (c *Core) runComposeUpdate(hostID string, req protocol.ComposeUpdateRequest, repo string) {

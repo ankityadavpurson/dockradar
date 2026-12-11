@@ -17,6 +17,7 @@ import SaveIcon from 'xedonium/icons/Save'
 import SendIcon from 'xedonium/icons/Send'
 import Switch from 'xedonium/Switch'
 import Tabs from 'xedonium/Tabs'
+import TextArea from 'xedonium/TextArea'
 import useLeaveWarning from 'xedonium/hooks/useLeaveWarning'
 import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
@@ -26,6 +27,7 @@ import { setApiKey, settingsApi } from '../api/client'
 import HostsCard from './HostsCard'
 import RegistriesCard from './RegistriesCard'
 import StatusDot from './StatusDot'
+import WebhooksCard from './WebhooksCard'
 import { BTN, BTN_SM, ICON, INPUT } from './compact'
 import BodyText from 'xedonium/BodyText'
 import Loader from 'xedonium/Loader'
@@ -41,17 +43,21 @@ const GROUPS = [
     subtitle: 'Read when DockRadar starts, so they can\'t be changed here.' },
 ]
 
-// Tab order: the editable groups, then hosts and registries, then Server.
+// Tab order: the editable groups, then hosts, registries and webhooks, then Server.
 const TABS = [
   { id: 'scanning', title: 'Scanning' },
   { id: 'email', title: 'Email' },
   { id: 'security', title: 'Security' },
   { id: 'hosts', title: 'Hosts' },
   { id: 'registries', title: 'Registries' },
+  { id: 'webhooks', title: 'Webhooks' },
   { id: 'server', title: 'Server' },
 ]
 
 const SOURCE_LABEL = { saved: 'Saved here', env: 'From env file', default: 'Default' }
+
+/** Names of a list setting: the hub stores them comma-separated; the UI edits one per line. */
+const listItems = text => (text ?? '').split(/[,\r\n]/).map(s => s.trim()).filter(Boolean)
 
 function fmt(value, kind) {
   if (value === null || value === undefined || value === '') return '(blank)'
@@ -137,7 +143,9 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
     })
     setDrafts(prev => {
       const next = { ...prev }
-      const unchanged = item.kind === 'secret' ? value === '' : value === item.value
+      const unchanged = item.kind === 'secret' ? value === ''
+        : item.kind === 'list' ? listItems(value).join(', ') === listItems(item.value).join(', ')
+        : value === item.value
       if (unchanged) delete next[item.key]
       else next[item.key] = value
       return next
@@ -276,11 +284,12 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
     if (id === 'registries') {
       return <RegistriesCard prefill={registryPrefill} notify={notify} onSaved={onCredentialsSaved} containers={containers} />
     }
+    if (id === 'webhooks') return <WebhooksCard notify={notify} containers={containers} />
     return groupCard(GROUPS.find(g => g.id === id))
   }
 
   const tabItems = TABS
-    .filter(t => t.id === 'hosts' || t.id === 'registries' || byGroup[t.id]?.length)
+    .filter(t => t.id === 'hosts' || t.id === 'registries' || t.id === 'webhooks' || byGroup[t.id]?.length)
     .map(t => {
       const { changed, invalid } = groupState(t.id)
       return {
@@ -408,10 +417,22 @@ function SettingRow({ item, draft, hasDraft, pendingReset, error, onChange, onUn
 
   let control
   if (item.kind === 'int') {
+    // The width cap goes on a wrapper: NumberField's className styles only the
+    // input, not its minus / plus buttons.
     control = (
-      <NumberField id={id} value={value ?? null} onChange={onChange}
-        min={item.min ?? undefined} max={item.max ?? undefined}
-        aria-invalid={!!error} className={`${INPUT} w-full sm:max-w-[220px]`} />
+      <Stack gap={0} className="w-40 max-w-full">
+        <NumberField id={id} value={value ?? null} onChange={onChange}
+          min={item.min ?? undefined} max={item.max ?? undefined}
+          aria-invalid={!!error} className={`${INPUT} w-full`} />
+      </Stack>
+    )
+  } else if (item.kind === 'list') {
+    // One name per line; saved values (comma-separated) are shown that way too.
+    const text = hasDraft ? (draft ?? '') : listItems(value).join('\n')
+    control = (
+      <TextArea id={id} value={text} onChange={onChange} rows={Math.min(Math.max(listItems(text).length + 1, 3), 10)}
+        placeholder={(item.placeholder || '').split(/\s*,\s*/).filter(Boolean).join('\n') || undefined}
+        aria-invalid={!!error} autoComplete="off" spellCheck={false} className="!text-[13px] font-mono focus:!ring-0" />
     )
   } else if (item.kind === 'bool') {
     control = (

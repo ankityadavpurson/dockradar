@@ -23,6 +23,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/notify"
 	"github.com/ankityadavpurson/dockradar/internal/hub/registry"
 	"github.com/ankityadavpurson/dockradar/internal/hub/settings"
+	"github.com/ankityadavpurson/dockradar/internal/hub/webhooks"
 )
 
 // Server serves the API and the SPA.
@@ -34,6 +35,7 @@ type Server struct {
 	Registry *registry.Checker
 	Mail     *notify.Mailer
 	Hosts    *agents.Manager
+	Webhooks *webhooks.Store
 	Version  string
 	SPA      fs.FS // built frontend (index.html + assets/), nil if not built
 	Log      *slog.Logger
@@ -183,8 +185,9 @@ func (s *Server) cors(next http.Handler) http.Handler {
 }
 
 // openPaths skip the API key: health (the UI shows status before a key is
-// entered) and the agent socket (agents authenticate with their token).
-var openPaths = map[string]bool{"/api/health": true, "/api/agent/ws": true}
+// entered), the agent socket (agents authenticate with their token) and
+// webhook triggers (authenticated by the webhook's token).
+var openPaths = map[string]bool{"/api/health": true, "/api/agent/ws": true, hookPath: true}
 
 func (s *Server) apiKey(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -4,14 +4,14 @@ import BoxIcon from 'xedonium/icons/Box'
 import DataGrid from 'xedonium/DataGrid'
 import Loader from 'xedonium/Loader'
 import ShieldCheckIcon from 'xedonium/icons/ShieldCheck'
-import Skeleton from 'xedonium/Skeleton'
 import TagIcon from 'xedonium/icons/Tag'
 import TextLink from 'xedonium/TextLink'
 import Chip from 'xedonium/Chip'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
 import CheckBox from './CheckBox'
-import RowMenu from './RowMenu'
+import RowMenu, { AUTO_UPDATE_LABELS } from './RowMenu'
+import RefreshCwIcon from 'xedonium/icons/RefreshCw'
 import BodyText from 'xedonium/BodyText'
 import HelperText from 'xedonium/HelperText'
 import StatusDot from './StatusDot'
@@ -131,7 +131,7 @@ export function HostLabel({ container: c, className = '' }) {
 function ContainerCard({
   c, isSel, refreshing, isUpdating, hasCompose, assoc, composeUnavailable, isBusy, showHost,
   onToggleSelect, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onShowError,
-  onScan, scanningKeys = new Set(),
+  onScan, scanningKeys = new Set(), onToggleAutoUpdate,
 }) {
   const dot = DOCKER_DOT[c.status] ?? DEFAULT_DOT
   const isRunning = c.status === 'running'
@@ -149,12 +149,14 @@ function ContainerCard({
           {c.name}
         </TextLink>
         <StoppedBadge status={c.status} />
+        <AutoUpdateBadge mode={c.auto_update} />
         <Flex align="center" gap={2} className="ml-auto shrink-0">
           <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
             composeService={assoc?.service_name || c.compose?.service} composeUnavailable={composeUnavailable}
             onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
             onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
-            onScan={onScan} isScanning={scanningKeys.has(containerKey(c))} />
+            onScan={onScan} isScanning={scanningKeys.has(containerKey(c))}
+            onToggleAutoUpdate={onToggleAutoUpdate} />
         </Flex>
       </Flex>
 
@@ -166,10 +168,7 @@ function ContainerCard({
         {isUpdating
           ? <UpdatingPill />
           : refreshing
-            ? (<>
-                <Skeleton className="h-4 w-20" />
-                <Skeleton className="h-5 w-24" />
-              </>)
+            ? <CheckingPill label="Checking registry…" />
             : (<>
                 <VersionCheckCell container={c} />
                 <StatusPill status={c.update_status} errorMessage={c.error_message}
@@ -177,6 +176,17 @@ function ContainerCard({
               </>)}
       </Flex>
     </Stack>
+  )
+}
+
+/** Marks a container DockRadar updates by itself after a scan. */
+export function AutoUpdateBadge({ mode }) {
+  if (!mode || mode === 'off') return null
+  return (
+    <Pill color="info" className="shrink-0"
+      title={`Auto-update on (${AUTO_UPDATE_LABELS[mode] ?? mode}) - applied after each scan that finds a new image`}>
+      <RefreshCwIcon className="h-3 w-3 shrink-0" />Auto
+    </Pill>
   )
 }
 
@@ -208,11 +218,21 @@ export function StatusPill({ status, errorMessage, onShowError }) {
   )
 }
 
+/** Shown in a row while its image is being checked against the registry. */
+export function CheckingPill({ label = 'Scanning…' }) {
+  return (
+    <Pill color="secondary">
+      <Loader variant="spinner" size='sm' label="Checking this image against its registry" />
+      {label}
+    </Pill>
+  )
+}
+
 /** Shown in a row whose image is currently being pulled + recreated. */
 export function UpdatingPill() {
   return (
     <Pill color="warning">
-      <Loader variant="spinner" size='sm' />
+      <Loader variant="spinner" size='sm' label="Pulling the new image and recreating the container" />
       Updating…
     </Pill>
   )
@@ -223,7 +243,7 @@ export default function ContainerTable({
   scanning = false, updating = false, updatingKeys = new Set(), scanningKeys = new Set(),
   composeCli = true, showHost = false,
   onToggleSelect, onConfirmUpdate, onConfirmDelete,
-  associations = {}, onComposeUpdate, onShowDetails, onShowError, onScan,
+  associations = {}, onComposeUpdate, onShowDetails, onShowError, onScan, onToggleAutoUpdate,
 }) {
   // compose_cli is false when the deployment has no `docker compose` CLI
   // (e.g. an older container image). Treat undefined as available.
@@ -280,6 +300,7 @@ export default function ContainerTable({
               {c.name}
             </TextLink>
             <StoppedBadge status={c.status} />
+            <AutoUpdateBadge mode={c.auto_update} />
           </Flex>
           <span className="font-mono text-xs text-app-muted">{c.repository}</span>
           <HelperText as="div" className="font-mono !text-[11px] opacity-70">{c.short_id}</HelperText>
@@ -310,7 +331,7 @@ export default function ContainerTable({
       render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <span className="text-[13px] text-app-muted">-</span>
         : scanning || scanningKeys.has(containerKey(c))
-          ? <Skeleton className="h-4 w-20" />
+          ? <span className="text-[13px] text-app-muted">Checking registry…</span>
           : <VersionCheckCell container={c} />),
     },
     {
@@ -319,7 +340,7 @@ export default function ContainerTable({
       render: c => dim(c, updatingKeys.has(containerKey(c))
         ? <UpdatingPill />
         : scanning || scanningKeys.has(containerKey(c))
-          ? <Skeleton className="h-5 w-24" />
+          ? <CheckingPill />
           : <StatusPill status={c.update_status} errorMessage={c.error_message}
               onShowError={() => onShowError && onShowError(c)} />),
     },
@@ -334,7 +355,8 @@ export default function ContainerTable({
               composeService={assoc?.service_name || c.compose?.service} composeUnavailable={composeUnavailable}
               onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
               onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
-              onScan={onScan} isScanning={scanningKeys.has(containerKey(c))} />
+              onScan={onScan} isScanning={scanningKeys.has(containerKey(c))}
+            onToggleAutoUpdate={onToggleAutoUpdate} />
           </Flex>
         )
       },
@@ -369,6 +391,7 @@ export default function ContainerTable({
           onConfirmDelete={onConfirmDelete}
           onShowDetails={onShowDetails}
           onScan={onScan}
+          onToggleAutoUpdate={onToggleAutoUpdate}
           scanningKeys={scanningKeys}
           onShowError={onShowError}
         />

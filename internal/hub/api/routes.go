@@ -45,11 +45,18 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /api/containers/{name}/update", s.updateContainer)
 	h("GET /api/containers/{name}/compose-diff", s.composeDiff)
 	h("POST /api/containers/{name}/compose-update", s.composeUpdate)
+	h("PUT /api/containers/{name}/auto-update", s.autoUpdate)
 
 	h("POST /api/scan", s.scan)
 	h("GET /api/scan/status", s.scanStatus)
 	h("POST /api/update/selected", s.updateSelected)
 	h("POST /api/update/all", s.updateAll)
+
+	h("GET /api/webhooks", s.listWebhooks)
+	h("POST /api/webhooks", s.createWebhook)
+	h("DELETE /api/webhooks/{id}", s.deleteWebhook)
+	h("POST /api/webhooks/{id}/rotate-token", s.rotateWebhookToken)
+	h("POST "+hookPath, s.triggerWebhook)
 
 	h("POST /api/compose", s.uploadCompose)
 	h("GET /api/compose", s.listCompose)
@@ -252,6 +259,22 @@ func (s *Server) composeDiff(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) composeUpdate(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Core.ComposeUpdate(r.Context(), r.PathValue("name"), hostParam(r))
+	s.result(w, v, err)
+}
+
+// autoUpdate sets a container's auto-update mode: {"mode": "off" | "pull" | "compose"}.
+func (s *Server) autoUpdate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mode *string `json:"mode"`
+	}
+	if !readJSON(w, r, &body, false) {
+		return
+	}
+	if body.Mode == nil {
+		bodyError(w, "mode: Field required")
+		return
+	}
+	v, err := s.Core.SetAutoUpdate(r.Context(), r.PathValue("name"), hostParam(r), *body.Mode)
 	s.result(w, v, err)
 }
 

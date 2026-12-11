@@ -44,7 +44,7 @@ var All = []Setting{
 			"Raise it for very large images on slow connections.",
 		Editable: true, Min: ptr(10), Max: ptr(7200)},
 	{Key: "HIDDEN_REPOSITORY", Label: "Hidden containers", Group: "scanning", Kind: KindList, Default: "",
-		Help: "Container or repository names to hide, comma-separated (not case-sensitive). " +
+		Help: "Container or repository names to hide, one per line or comma-separated (not case-sensitive). " +
 			"Hidden containers are not listed, scanned or auto-updated.",
 		Editable: true, Placeholder: "my-critical-db, portainer"},
 

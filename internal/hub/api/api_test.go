@@ -28,6 +28,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/secrets"
 	"github.com/ankityadavpurson/dockradar/internal/hub/settings"
 	"github.com/ankityadavpurson/dockradar/internal/hub/store"
+	"github.com/ankityadavpurson/dockradar/internal/hub/webhooks"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
 )
 
@@ -224,8 +225,12 @@ func newHub(t *testing.T, env map[string]string, spa fstest.MapFS) *hub {
 	hosts.SetEvents(agents.Events{Inventory: c.SetInventory, Online: c.HostOnline,
 		Offline: c.HostOffline, Removed: c.ForgetHost})
 	hosts.PingInterval, hosts.PingTimeout = 200*time.Millisecond, time.Second
+	hooks := webhooks.New(db, log)
+	if err := hooks.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
 	s := &Server{Core: c, Settings: set, Creds: cr, Compose: cs, Registry: reg, Mail: mail, Hosts: hosts,
-		Version: "14.0.0-test", Log: log}
+		Webhooks: hooks, Version: "14.0.0-test", Log: log}
 	if spa != nil {
 		s.SPA = spa
 	}
@@ -597,6 +602,78 @@ func TestComposeLabelMode(t *testing.T) {
 	h.core.Wait()
 	if req := h.agent.gotCompose()[0]; req.Mode != "labels" || req.TargetImage != "nginx:1.27" {
 		t.Fatalf("agent got %+v", req)
+	}
+}
+
+func TestAutoUpdate(t *testing.T) {
+	h := newHub(t, nil, nil)
+	if m := h.containers()["web"]["auto_update"]; m != "off" {
+		t.Fatalf("default auto_update = %v", m)
+	}
+	put := func(name, mode string) resp {
+		return h.do("PUT", "/api/containers/"+name+"/auto-update", map[string]any{"mode": mode})
+	}
+	wantDetail(t, put("web", "weekly"), 400, "mode must be 'off', 'pull' or 'compose'.")
+	wantDetail(t, put("pinned", "pull"), 400, "'pinned' is pinned to a digest - there is no newer image to update it to.")
+	wantDetail(t, put("cache", "compose"), 400,
+		"No compose project found for 'cache' - associate a compose file first, or use mode 'pull'.")
+	wantDetail(t, put("nope", "pull"), 404, "Container 'nope' not found.")
+	if r := h.do("PUT", "/api/containers/web/auto-update", map[string]any{}); r.status == 200 {
+		t.Fatalf("missing mode accepted: %s", r.body)
+	}
+
+	h.agent.mu.Lock()
+	h.agent.cs[1].Compose = &protocol.ComposeLabels{Project: "app", Service: "cache", ConfigFiles: []string{"/srv/app/compose.yml"},
+		WorkingDir: "/srv/app", Reachable: true, Writable: true}
+	h.agent.mu.Unlock()
+	h.core.SetInventory("local", func() []protocol.Container {
+		h.agent.mu.Lock()
+		defer h.agent.mu.Unlock()
+		return append([]protocol.Container(nil), h.agent.cs...)
+	}())
+	if r := put("web", "pull"); r.status != 200 || r.obj(t)["auto_update"] != "pull" {
+		t.Fatalf("set pull: %d %s", r.status, r.body)
+	}
+	if r := put("cache", "compose"); r.status != 200 || r.obj(t)["auto_update"] != "compose" {
+		t.Fatalf("set compose: %d %s", r.status, r.body)
+	}
+
+	// A scan finds both outdated and updates them, each its own way.
+	h.scan()
+	if u := h.agent.gotUpdates(); len(u) != 1 || u[0].Name != "web" || u[0].Tag != "1.27" {
+		t.Fatalf("pull updates = %+v", u)
+	}
+	if cr := h.agent.gotCompose(); len(cr) != 1 || cr[0].Service != "cache" || cr[0].Mode != "labels" {
+		t.Fatalf("compose updates = %+v", cr)
+	}
+	cs := h.containers()
+	if cs["web"]["update_status"] != "up_to_date" || cs["web"]["auto_update"] != "pull" {
+		t.Fatalf("web after auto-update = %v", cs["web"])
+	}
+	// The fake compose update changes nothing, so cache stays outdated; the
+	// rescan after the updates must not retry it in a loop - only the next
+	// scan does.
+	if cs["cache"]["update_status"] != "update_available" {
+		t.Fatalf("cache = %v", cs["cache"])
+	}
+	h.scan()
+	if cr := h.agent.gotCompose(); len(cr) != 2 {
+		t.Fatalf("compose updates after second scan = %d", len(cr))
+	}
+
+	// Saved across restarts; off stops it.
+	if err := h.core.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m := h.containers()["cache"]["auto_update"]; m != "compose" {
+		t.Fatalf("after restore = %v", m)
+	}
+	if r := put("cache", "off"); r.status != 200 || r.obj(t)["auto_update"] != "off" {
+		t.Fatalf("set off: %d %s", r.status, r.body)
+	}
+	h.scan()
+	if cr := h.agent.gotCompose(); len(cr) != 2 {
+		t.Fatalf("compose updates after turning off = %d", len(cr))
 	}
 }
 

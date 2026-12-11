@@ -37,7 +37,7 @@ func (c *Core) StartScan() error {
 	if !c.beginScan() {
 		return errf(http.StatusConflict, msgScanBusy)
 	}
-	c.bg(c.runScan)
+	c.bg(c.scanAndAutoUpdate)
 	return nil
 }
 
@@ -47,7 +47,7 @@ func (c *Core) ScheduledScan() {
 		c.Log.Info("skipping scan - a scan or update is already running")
 		return
 	}
-	c.runScan()
+	c.scanAndAutoUpdate()
 }
 
 // runScan does a full scan; the caller has claimed the scan flag.

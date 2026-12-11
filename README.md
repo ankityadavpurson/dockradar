@@ -19,6 +19,7 @@ It is two small Go programs: the **hub** (the dashboard, API and scheduler) and 
 - Compose-based update flow, using the stack's own compose file or an uploaded one
 - Per-container detail view (ports, mounts, env keys, networks, labels, update coverage)
 - Background scan scheduler and optional email notifications (each update announced once)
+- Webhooks: let a CI/CD pipeline or another app update the containers running an image right after it pushes a build
 - Read-only hosts: monitor a production host without allowing changes from the dashboard
 - Optional API-key protection (`API_KEY`), encrypted secrets
 - Hide containers from the dashboard (`HIDDEN_REPOSITORY`)
@@ -199,19 +200,56 @@ sudo find /path/to/stacks -type d -exec chmod g+s {} +   # new .bak files inheri
 
 (For a stack under `/etc`, also add `ReadWritePaths=/that/dir` to the unit; `ProtectSystem=full` makes `/etc` read-only.)
 
+## Webhooks
+
+A webhook lets a CI/CD pipeline (or any other app) update the containers running an image as soon as it pushes a new build, without waiting for the next scan and without the admin `API_KEY`.
+
+Add one in **Settings → Webhooks** with a name and an image (`ghcr.io/owner/app`, `nginx`, …). Add a tag (`ghcr.io/owner/app:main`) to update only the containers on that tag. DockRadar shows the webhook's token **once**, with ready-to-paste calls. Each webhook can only update its own image, and you can give it a new token or remove it at any time.
+
+A trigger updates every container running the image, on every host. Each container **pulls the tag it already runs again** (`:latest`, `:main`, …) and is recreated. It is never moved to another tag. Containers with a compose project are updated through it (`docker compose pull` + `up -d`), and their compose file is left as it is. Containers on read-only or offline hosts, and containers pinned to a digest, are skipped.
+
+```bash
+# Wait for the updates: HTTP 200 when they all worked, 500 if one failed.
+curl -fsS -X POST -H "Authorization: Bearer $DOCKRADAR_WEBHOOK_TOKEN" \
+  "https://dockradar.example.com/api/hooks/update?wait=true"
+
+# Or start them in the background (HTTP 202) and return at once.
+curl -fsS -X POST -H "Authorization: Bearer $DOCKRADAR_WEBHOOK_TOKEN" \
+  https://dockradar.example.com/api/hooks/update
+```
+
+In GitHub Actions, save the token as a repository secret and add a step after the one that pushes the image:
+
+```yaml
+- name: Update containers running ghcr.io/owner/app
+  run: >-
+    curl -fsS -X POST
+    -H "Authorization: Bearer ${{ secrets.DOCKRADAR_WEBHOOK_TOKEN }}"
+    "https://dockradar.example.com/api/hooks/update?wait=true"
+```
+
+- **Token**: always send it in the `Authorization: Bearer <token>` header. It is never accepted in the URL, where proxies and access logs would record it.
+- **Tag**: `?tag=main` or a JSON body `{"tag": "main"}` limits a trigger to the containers on that tag.
+- **Responses**: `401` bad token, `404` no container runs the image, `409` a scan or update is already running (retry later), `422` every matching container was skipped or the tag isn't the webhook's.
+
+The token travels with every call, so put the hub behind HTTPS before calling it over a network you don't trust.
+
 ## API
 
-All routes are under `/api` and need `X-Api-Key` when `API_KEY` is set (except `/api/health`).
+All routes are under `/api` and need `X-Api-Key` when `API_KEY` is set (except `/api/health`, and webhook triggers, which use their own token).
 
 - `GET /health`, `GET|PUT /settings`, `POST /email/test`
 - `GET /containers`, `GET /containers/{name}`, `GET /containers/{name}/details`, `DELETE /containers/{name}`
 - `POST /scan`, `GET /scan/status`
 - `POST /containers/{name}/update`, `POST /update/selected` (`{"ids": [...]}`), `POST /update/all`
+- `PUT /containers/{name}/auto-update` (`{"mode": "off" | "pull" | "compose"}`)
 - `GET /registries`, `PUT|DELETE /registries/{host}`, `POST /registries/test`
 - `GET|POST /compose`, `GET|PUT|DELETE /compose/{file_id}`, `GET /compose/{file_id}/content`, `GET /compose/{file_id}/download`
 - `GET /compose/associations`, `POST /compose/associate`, `DELETE /compose/associate/{name}`
 - `GET /containers/{name}/compose-diff`, `POST /containers/{name}/compose-update`
 - `GET|POST /hosts`, `PATCH|DELETE /hosts/{id}`, `POST /hosts/{id}/rotate-token`
+- `GET|POST /webhooks` (`{"name": ..., "image": ...}`), `DELETE /webhooks/{id}`, `POST /webhooks/{id}/rotate-token`
+- `POST /hooks/update` (`Authorization: Bearer <token>`), with optional `?wait=true` (see [Webhooks](#webhooks))
 
 Container routes take `?host=<id>` to pick the host when the same name runs on several.
 

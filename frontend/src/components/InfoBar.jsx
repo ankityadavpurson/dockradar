@@ -39,7 +39,7 @@ export default function InfoBar({ health, scanStatus }) {
   const showNext = !!health.docker_connected && nextScan && !Number.isNaN(nextScan.getTime())
 
   return (
-    <Flex align="center" wrap gap={1} className="mb-3 gap-x-4 px-4 py-2 text-[13px] text-app-muted">
+    <Flex align="center" wrap gap={1} className="mb-2 gap-x-4 px-4 py-1.5 text-[13px] text-app-muted">
 
       <Flex as="span" align="center" gap={2}>
         <ClockIcon className="h-3.5 w-3.5 shrink-0" />

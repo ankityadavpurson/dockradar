@@ -8,12 +8,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base32"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"sort"
@@ -23,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/ankityadavpurson/dockradar/internal/hub/store"
+	"github.com/ankityadavpurson/dockradar/internal/hub/tokens"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
 )
 
@@ -333,17 +331,9 @@ func randomString(n int) string {
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-func newToken() (token, hash string) {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	token = "drt_" + base64.RawURLEncoding.EncodeToString(b)
-	return token, hashToken(token)
-}
+func newToken() (token, hash string) { return tokens.New("drt_") }
 
-func hashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
+func hashToken(token string) string { return tokens.Hash(token) }
 
 func validName(name string) (string, error) {
 	n := strings.TrimSpace(name)
