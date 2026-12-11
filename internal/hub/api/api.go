@@ -6,6 +6,7 @@ package api
 import (
 	"bytes"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -93,7 +94,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 		buf.Reset()
 		buf.WriteString(`{"detail":"Internal Server Error"}`)
 	}
-	w.Header().Set("Content-Type", "application/json")
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	// API answers can hold secrets (a new agent or webhook token): keep
+	// them out of browser and proxy caches.
+	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_, _ = w.Write(bytes.TrimRight(buf.Bytes(), "\n"))
 }
@@ -195,7 +200,10 @@ func (s *Server) apiKey(next http.Handler) http.Handler {
 		if key != "" && r.Method != http.MethodOptions && strings.HasPrefix(r.URL.Path, "/api/") && !openPaths[r.URL.Path] {
 			got := r.Header.Get("X-Api-Key")
 			if got == "" && strings.HasSuffix(r.URL.Path, "/logs/ws") {
-				got = r.URL.Query().Get("api_key")
+				// Browsers can't set headers on a WebSocket, so the key
+				// rides in Sec-WebSocket-Protocol: never in the URL, where
+				// proxies and access logs would record it.
+				got = wsProtocolKey(r)
 			}
 			if subtle.ConstantTimeCompare([]byte(got), []byte(key)) != 1 {
 				writeJSON(w, http.StatusUnauthorized, detail("Invalid or missing API key (X-Api-Key header)."))
@@ -204,6 +212,28 @@ func (s *Server) apiKey(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Live-log WebSocket subprotocols. The client offers wsProtocol and, when
+// an API key is set, wsKeyPrefix + base64url(key); the hub answers with
+// wsProtocol only, so the key is never echoed back.
+const (
+	wsProtocol  = "dockradar.logs"
+	wsKeyPrefix = "dockradar.key."
+)
+
+// wsProtocolKey is the API key a WebSocket client offered as a subprotocol.
+func wsProtocolKey(r *http.Request) string {
+	for _, v := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for _, p := range strings.Split(v, ",") {
+			if enc, ok := strings.CutPrefix(strings.TrimSpace(p), wsKeyPrefix); ok {
+				if b, err := base64.RawURLEncoding.DecodeString(enc); err == nil {
+					return string(b)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // methodRewriter turns the mux's plain-text 405 into FastAPI's JSON one.

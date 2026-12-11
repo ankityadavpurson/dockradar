@@ -22,6 +22,7 @@ import (
 
 	"github.com/ankityadavpurson/dockradar/internal/fsutil"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
+	"github.com/ankityadavpurson/dockradar/internal/redact"
 )
 
 // Backend is what the client runs hub commands against (an *Executor).
@@ -356,7 +357,7 @@ func WatchDebounced(ctx context.Context, watch func(context.Context, func()) err
 // handle answers one hub request.
 func (c *Client) handle(ctx context.Context, k *conn, env protocol.Envelope) {
 	progress := func(line string) {
-		p, _ := json.Marshal(line)
+		p, _ := json.Marshal(redact.String(line))
 		_ = k.send(ctx, protocol.Envelope{ID: env.ID, Type: protocol.TypeProgress, Payload: p})
 	}
 	var out any
@@ -414,7 +415,7 @@ func (c *Client) handle(ctx context.Context, k *conn, env protocol.Envelope) {
 	}
 	res := protocol.Envelope{ID: env.ID, Type: protocol.TypeResult}
 	if err != nil {
-		res.Error = err.Error()
+		res.Error = redact.String(err.Error())
 		if errors.Is(err, ErrReadOnly) {
 			res.Code = protocol.CodeReadOnly
 		}

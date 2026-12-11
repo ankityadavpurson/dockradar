@@ -332,7 +332,9 @@ func (s *Server) containerLogsWS(w http.ResponseWriter, r *http.Request) {
 			tail = n
 		}
 	}
-	conn, err := websocket.Accept(w, r, nil)
+	// Pick our own subprotocol so the one carrying the API key is never
+	// echoed back in the response headers.
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{wsProtocol}})
 	if err != nil {
 		return
 	}

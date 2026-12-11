@@ -11,6 +11,7 @@ import (
 
 	"github.com/ankityadavpurson/dockradar/internal/hub/notify"
 	"github.com/ankityadavpurson/dockradar/internal/hub/registry"
+	"github.com/ankityadavpurson/dockradar/internal/redact"
 )
 
 const maxParallelChecks = 8
@@ -145,7 +146,7 @@ func (c *Core) scan(clear bool) {
 // checkImage asks the registry about one image and stores the result.
 func (c *Core) checkImage(ctx context.Context, k checkKey) check {
 	r := c.Registry.Check(ctx, k.repo, k.tag, k.digest)
-	ch := check{latest: r.LatestTag, status: r.Status, errMsg: r.Error, verified: r.DigestVerified, at: time.Now()}
+	ch := check{latest: r.LatestTag, status: r.Status, errMsg: redact.String(r.Error), verified: r.DigestVerified, at: time.Now()}
 	c.mu.Lock()
 	c.checks[k] = ch
 	c.mu.Unlock()

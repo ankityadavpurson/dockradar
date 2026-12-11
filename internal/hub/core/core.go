@@ -22,6 +22,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/registry"
 	"github.com/ankityadavpurson/dockradar/internal/hub/store"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
+	"github.com/ankityadavpurson/dockradar/internal/redact"
 )
 
 // Settings is what the core reads from the settings store.
@@ -638,7 +639,9 @@ func (c *Core) StreamLogs(ctx context.Context, name, hostID string, tail int, fo
 	if onReady != nil {
 		onReady()
 	}
-	if err := a.StreamLogs(ctx, protocol.LogsRequest{Name: ct.Name, Tail: tail, Follow: follow}, onLine); err != nil {
+	// Agents mask secrets before sending; masking again here also covers
+	// agents older than that.
+	if err := a.StreamLogs(ctx, protocol.LogsRequest{Name: ct.Name, Tail: tail, Follow: follow}, redact.Func(onLine)); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -650,6 +653,7 @@ func (c *Core) StreamLogs(ctx context.Context, name, hostID string, tail int, fo
 // ── progress & busy flags ───────────────────────────────────────────────────
 
 func (c *Core) say(msg string) {
+	msg = redact.String(msg)
 	c.mu.Lock()
 	c.progress = append(c.progress, msg)
 	if len(c.progress) > 1000 {
