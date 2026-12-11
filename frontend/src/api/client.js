@@ -144,9 +144,16 @@ export const api = {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const q = new URLSearchParams({ tail: String(tail) })
     if (c.host_id) q.set('host', c.host_id)
+    // The API key goes in the Sec-WebSocket-Protocol header (browsers can't
+    // set others on a WebSocket), never in the URL, where proxies log it.
+    const protocols = ['dockradar.logs']
     const key = getApiKey()
-    if (key) q.set('api_key', key)
-    const ws = new WebSocket(`${proto}//${window.location.host}${BASE}/containers/${encodeURIComponent(c.name)}/logs/ws?${q}`)
+    if (key) {
+      const b64url = btoa(String.fromCharCode(...new TextEncoder().encode(key)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      protocols.push(`dockradar.key.${b64url}`)
+    }
+    const ws = new WebSocket(`${proto}//${window.location.host}${BASE}/containers/${encodeURIComponent(c.name)}/logs/ws?${q}`, protocols)
     let closedByClient = false
     ws.onopen = () => onOpen?.()
     ws.onmessage = (ev) => {

@@ -38,6 +38,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/store"
 	"github.com/ankityadavpurson/dockradar/internal/hub/webhooks"
 	"github.com/ankityadavpurson/dockradar/internal/logfile"
+	"github.com/ankityadavpurson/dockradar/internal/redact"
 	"github.com/ankityadavpurson/dockradar/internal/version"
 )
 
@@ -104,7 +105,7 @@ func newLogger(logFile string) (*slog.Logger, io.Closer) {
 			fmt.Fprintf(os.Stderr, "dockradar: could not open log file %s: %v\n", logFile, err)
 		}
 	}
-	return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level})), closer
+	return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: level, ReplaceAttr: redact.ReplaceAttr})), closer
 }
 
 // wantLocalAgent decides whether to run the in-process agent: always with

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ankityadavpurson/dockradar/internal/agent"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
+	"github.com/ankityadavpurson/dockradar/internal/redact"
 )
 
 // ErrDisconnected is returned for requests cut short by a lost connection.
@@ -113,7 +114,7 @@ func (s *session) run(ctx context.Context) {
 			s.mu.Unlock()
 			var line string
 			if c != nil && c.progress != nil && json.Unmarshal(env.Payload, &line) == nil {
-				c.progress(line)
+				c.progress(redact.String(line))
 			}
 		case protocol.TypeInventory:
 			var inv protocol.Inventory
@@ -222,6 +223,7 @@ func (s *session) Inventory(ctx context.Context) (protocol.Inventory, error) {
 func (s *session) Update(ctx context.Context, req protocol.UpdateRequest, progress func(string)) (protocol.UpdateResult, error) {
 	var res protocol.UpdateResult
 	err := s.request(ctx, protocol.TypeUpdate, req, &res, progress)
+	res.Error = redact.String(res.Error)
 	return res, err
 }
 
@@ -250,5 +252,6 @@ func (s *session) ComposeCheck(ctx context.Context, req protocol.ComposeCheckReq
 func (s *session) ComposeUpdate(ctx context.Context, req protocol.ComposeUpdateRequest, progress func(string)) (protocol.ComposeUpdateResult, error) {
 	var res protocol.ComposeUpdateResult
 	err := s.request(ctx, protocol.TypeComposeUpdate, req, &res, progress)
+	res.Message = redact.String(res.Message)
 	return res, err
 }

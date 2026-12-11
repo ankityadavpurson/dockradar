@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -161,6 +162,7 @@ func (f *fakeAgent) StreamLogs(_ context.Context, req protocol.LogsRequest, onLi
 	if onLine != nil {
 		onLine("2026-12-11T10:00:00Z started " + req.Name)
 		onLine("2026-12-11T10:00:01Z listening on :80")
+		onLine("2026-12-11T10:00:02Z db postgres://app:hunter22@db/app api_key=abcd1234efgh") // gitleaks:allow (fake test secret)
 	}
 	return nil
 }
@@ -536,7 +538,8 @@ func TestContainerLogs(t *testing.T) {
 	// JSON polling mode
 	jr := h.do("GET", "/api/containers/web/logs?tail=50&follow=0&format=json", nil).obj(t)
 	lines, _ := jr["lines"].([]any)
-	if len(lines) != 2 || lines[0] != "2026-12-11T10:00:00Z started web" {
+	if len(lines) != 3 || lines[0] != "2026-12-11T10:00:00Z started web" ||
+		lines[2] != "2026-12-11T10:00:02Z db postgres://app:[*****]@db/app api_key=[*****]" {
 		t.Fatalf("json logs = %v", jr)
 	}
 
@@ -565,8 +568,44 @@ func TestContainerLogs(t *testing.T) {
 			break
 		}
 	}
-	if len(got) != 2 || got[0] != "2026-12-11T10:00:00Z started web" {
+	if len(got) != 3 || got[0] != "2026-12-11T10:00:00Z started web" || strings.Contains(got[2], "hunter22") {
 		t.Fatalf("ws lines = %v", got)
+	}
+	if strings.Contains(string(r.body), "hunter22") || strings.Contains(string(r.body), "abcd1234efgh") {
+		t.Fatalf("SSE logs leak a secret: %q", string(r.body))
+	}
+}
+
+// The live-log socket takes the API key from Sec-WebSocket-Protocol, never
+// from the URL, and never echoes it back.
+func TestLogsSocketKeyInHeader(t *testing.T) {
+	h := newHub(t, map[string]string{"API_KEY": "s3cret-key"}, nil)
+	base := "ws" + strings.TrimPrefix(h.srv.URL, "http") + "/api/containers/web/logs/ws?tail=50"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, res, err := websocket.Dial(ctx, base+"&api_key=s3cret-key", nil); err == nil || res == nil || res.StatusCode != 401 {
+		t.Fatalf("key in URL must be refused, got err=%v res=%v", err, res)
+	}
+	keyProto := wsKeyPrefix + base64.RawURLEncoding.EncodeToString([]byte("s3cret-key"))
+	conn, res, err := websocket.Dial(ctx, base, &websocket.DialOptions{Subprotocols: []string{wsProtocol, keyProto}})
+	if err != nil {
+		t.Fatalf("ws dial with key header: %v", err)
+	}
+	defer conn.CloseNow()
+	if conn.Subprotocol() != wsProtocol || strings.Contains(fmt.Sprint(res.Header), "s3cret") {
+		t.Fatalf("subprotocol = %q, headers = %v", conn.Subprotocol(), res.Header)
+	}
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+}
+
+func TestAPIResponsesNotCached(t *testing.T) {
+	h := newHub(t, nil, nil)
+	r := h.do("GET", "/api/scan/status", nil)
+	if got := r.header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
 	}
 }
 

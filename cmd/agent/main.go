@@ -32,6 +32,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/agent"
 	"github.com/ankityadavpurson/dockradar/internal/dotenv"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
+	"github.com/ankityadavpurson/dockradar/internal/redact"
 	"github.com/ankityadavpurson/dockradar/internal/version"
 )
 
@@ -81,7 +82,7 @@ func defaultDataDir() string {
 func run() error {
 	level := slog.LevelInfo
 	_ = level.UnmarshalText([]byte(env("LOG_LEVEL", "info")))
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level, ReplaceAttr: redact.ReplaceAttr}))
 	slog.SetDefault(log)
 
 	hubURL, token, hubKey := env("HUB_URL", ""), env("TOKEN", ""), env("HUB_KEY", "")
