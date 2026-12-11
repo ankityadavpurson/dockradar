@@ -250,14 +250,14 @@ func TestChangeAndResetSameKey(t *testing.T) {
 func TestNormalisesText(t *testing.T) {
 	s := newFixture(t).store()
 	mustUpdate(t, s, map[string]any{
-		"HIDDEN_REPOSITORY": " Portainer ,, my-db ",
+		"HIDDEN_REPOSITORY": " Portainer ,, my-db \r\n\nsiam-backend-1\n",
 		"APP_URL":           "http://10.0.0.5:8086/",
 		"EMAIL_TO":          "  me@example.com ",
 	})
-	if got := s.String("HIDDEN_REPOSITORY"); got != "Portainer, my-db" {
+	if got := s.String("HIDDEN_REPOSITORY"); got != "Portainer, my-db, siam-backend-1" {
 		t.Fatalf("HIDDEN_REPOSITORY = %q", got)
 	}
-	if !s.IsHidden("PORTAINER") || !s.IsHidden("x", "my-db") || s.IsHidden("other") {
+	if !s.IsHidden("PORTAINER") || !s.IsHidden("x", "my-db") || !s.IsHidden("siam-backend-1") || s.IsHidden("other") {
 		t.Fatal("IsHidden wrong")
 	}
 	if s.String("APP_URL") != "http://10.0.0.5:8086" || s.String("EMAIL_TO") != "me@example.com" {
