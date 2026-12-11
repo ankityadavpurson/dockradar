@@ -9,6 +9,8 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.2.0] - 2026-12-11
+
 ### Added
 - **Auto-update per container.** *Enable auto-update* in the row's ⋮ menu asks
   how to apply new images - *Pull + recreate*, or *Via compose* for containers
@@ -27,6 +29,7 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `API_KEY`. API: `POST /api/hooks/update` with the token in an
   `Authorization: Bearer` header (never in the URL); manage them with
   `/api/webhooks`.
+
 ## [14.1.0] - 2026-12-10
 
 ### Added
@@ -438,7 +441,8 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.1.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...HEAD
+[14.2.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.1.0...v14.2.0
 [14.1.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.1...v14.1.0
 [14.0.1]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.0...v14.0.1
 [14.0.0]: https://github.com/ankityadavpurson/dockradar/compare/v13.25.1...v14.0.0
