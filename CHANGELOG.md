@@ -29,6 +29,34 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `API_KEY`. API: `POST /api/hooks/update` with the token in an
   `Authorization: Bearer` header (never in the URL); manage them with
   `/api/webhooks`.
+- **Compose stacks.** Compose files now have their own page (*Compose* in the toolbar, `#/compose`). An uploaded compose file is a *stack*: a compose
+  project on a host. On upload DockRadar finds the running project that uses
+  the file's services and links its containers automatically, with no
+  per-container linking. Containers whose image matches a service are
+  suggested. Unlinking an automatic match keeps it unlinked; *reset* matches it
+  again. Every container shows which compose file an update would use, and
+  why (`compose_source` in `GET /api/containers`). API: `PATCH /api/compose/{file_id}`,
+  `GET /api/compose/{file_id}/links`, `POST /api/compose/associate/{name}/reset`.
+- **Project folder and companion files.** A stack can run from its real
+  project folder on the host (inferred from the containers' compose labels),
+  so `.env`, `env_file`, configs and `./` mounts resolve as they do for you.
+  Without a folder, `.env` and env files can be uploaded to the stack. They are
+  stored encrypted and written next to the compose file on the agent.
+- **Compose preflight.** Before a stack update, and on demand
+  (`GET /api/compose/{file_id}/check`), the agent checks that the files the
+  compose file refers to exist and that `docker compose config` accepts it. An
+  update is refused when it would mount a relative path (`./data`) with no
+  project folder, since that would point at an empty folder.
+
+### Changed
+- A container linked to an uploaded compose file by hand is now updated from
+  that file even when DockRadar can read the container's own compose file. The
+  link used to be ignored in that case.
+- Editing a stack so that it drops a service no longer loses the links to it
+  quietly. The links are kept and marked as broken until you relink or
+  remove them, and `PUT /api/compose/{file_id}` returns them as `broken_links`.
+- `GET /api/compose/associations` lists automatic matches too (`via`:
+  `manual` or `auto`).
 
 ## [14.1.0] - 2026-12-10
 

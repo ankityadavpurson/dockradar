@@ -85,9 +85,19 @@ func (x *Executor) Remove(ctx context.Context, req protocol.RemoveRequest) (prot
 	return x.Engine.Remove(ctx, req.Name), nil
 }
 
+// StreamLogs streams container log lines to onLine until EOF or ctx ends.
+func (x *Executor) StreamLogs(ctx context.Context, req protocol.LogsRequest, onLine func(string)) error {
+	return x.Engine.StreamLogs(ctx, req.Name, req.Tail, req.Follow, onLine)
+}
+
 // ComposeRead returns a container's own compose file.
 func (x *Executor) ComposeRead(ctx context.Context, req protocol.ComposeReadRequest) (protocol.ComposeFile, error) {
 	return x.Compose.Read(ctx, req.Name)
+}
+
+// ComposeCheck checks a stored compose file can run on this host.
+func (x *Executor) ComposeCheck(ctx context.Context, req protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error) {
+	return x.Compose.Check(ctx, req), nil
 }
 
 // ComposeUpdate runs a compose-based update.

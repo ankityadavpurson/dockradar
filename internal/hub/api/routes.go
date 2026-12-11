@@ -1,15 +1,21 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/coder/websocket"
+
+	"github.com/ankityadavpurson/dockradar/internal/composeedit"
 	"github.com/ankityadavpurson/dockradar/internal/hub/composestore"
 	"github.com/ankityadavpurson/dockradar/internal/hub/creds"
 	"github.com/ankityadavpurson/dockradar/internal/hub/registry"
@@ -41,6 +47,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /api/containers/{name}", s.getContainer)
 	h("DELETE /api/containers/{name}", s.deleteContainer)
 	h("GET /api/containers/{name}/details", s.containerDetails)
+	h("GET /api/containers/{name}/logs", s.containerLogs)
+	h("GET /api/containers/{name}/logs/ws", s.containerLogsWS)
 	h("POST /api/containers/{name}/scan", s.scanContainer)
 	h("POST /api/containers/{name}/update", s.updateContainer)
 	h("GET /api/containers/{name}/compose-diff", s.composeDiff)
@@ -63,9 +71,15 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /api/compose/associations", s.listAssociations)
 	h("POST /api/compose/associate", s.associate)
 	h("DELETE /api/compose/associate/{name}", s.disassociate)
+	h("POST /api/compose/associate/{name}/reset", s.resetAssociation)
 	h("DELETE /api/compose/{file_id}", s.deleteCompose)
 	h("GET /api/compose/{file_id}/content", s.composeContent)
 	h("PUT /api/compose/{file_id}", s.putCompose)
+	h("PATCH /api/compose/{file_id}", s.patchCompose)
+	h("GET /api/compose/{file_id}/links", s.stackLinks)
+	h("GET /api/compose/{file_id}/check", s.checkCompose)
+	h("PUT /api/compose/{file_id}/companions", s.putCompanion)
+	h("DELETE /api/compose/{file_id}/companions/{path...}", s.deleteCompanion)
 	h("GET /api/compose/{file_id}/download", s.downloadCompose)
 }
 
@@ -247,6 +261,104 @@ func (s *Server) scanContainer(w http.ResponseWriter, r *http.Request) {
 	s.result(w, v, err)
 }
 
+func (s *Server) containerLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tail := 200
+	if raw := q.Get("tail"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			tail = n
+		}
+	}
+	if q.Get("format") == "json" {
+		lines := []string{}
+		err := s.Core.StreamLogs(r.Context(), r.PathValue("name"), hostParam(r), tail, false, nil, func(line string) {
+			lines = append(lines, line)
+		})
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+		return
+	}
+	follow := q.Get("follow") != "0" && q.Get("follow") != "false"
+	flusher, _ := w.(http.Flusher)
+	started := false
+	err := s.Core.StreamLogs(r.Context(), r.PathValue("name"), hostParam(r), tail, follow, func() {
+		started = true
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}, func(line string) {
+		b, _ := json.Marshal(line)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	})
+	if err != nil {
+		if !started {
+			s.fail(w, err)
+			return
+		}
+		if r.Context().Err() == nil {
+			b, _ := json.Marshal(err.Error())
+			_, _ = fmt.Fprintf(w, "event: log_error\ndata: %s\n\n", b)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return
+	}
+	if started {
+		_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) containerLogsWS(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tail := 200
+	if raw := q.Get("tail"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			tail = n
+		}
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+
+	ctx := conn.CloseRead(r.Context())
+	writeMsg := func(msg map[string]any) {
+		data, _ := json.Marshal(msg)
+		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_ = conn.Write(wctx, websocket.MessageText, data)
+	}
+	err = s.Core.StreamLogs(ctx, r.PathValue("name"), hostParam(r), tail, true, nil, func(line string) {
+		writeMsg(map[string]any{"type": "line", "line": line})
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		writeMsg(map[string]any{"type": "error", "error": err.Error()})
+	} else {
+		writeMsg(map[string]any{"type": "done"})
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+}
+
 func (s *Server) updateContainer(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Core.UpdateOne(r.Context(), r.PathValue("name"), hostParam(r))
 	s.result(w, v, err)
@@ -351,11 +463,110 @@ func (s *Server) uploadCompose(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, detail(err.Error()))
 		return
 	}
+	// Link it to its running containers right away when one project
+	// clearly runs it.
+	if g, err := s.Core.InferStack(r.Context(), f.FileID); err == nil {
+		f = g
+	} else {
+		s.Log.Warn("could not infer the compose stack's project", "file_id", f.FileID, "error", err)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": "Compose file saved.", "compose_file": f.Info()})
 }
 
 func (s *Server) listCompose(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.Compose.List())
+	writeJSON(w, http.StatusOK, s.Core.Stacks())
+}
+
+// patchCompose changes a stack's settings: {label?, project?, host_id?, project_dir?}.
+func (s *Server) patchCompose(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("file_id")
+	var body composestore.Meta
+	if !readJSON(w, r, &body, false) {
+		return
+	}
+	if body.HostID != nil && *body.HostID != "" {
+		if _, _, ok := s.Hosts.Get(*body.HostID); !ok {
+			writeJSON(w, http.StatusBadRequest, detail(fmt.Sprintf("Host '%s' not found.", *body.HostID)))
+			return
+		}
+	}
+	if body.ProjectDir != nil && *body.ProjectDir != "" && composeedit.IsRelativePath(*body.ProjectDir) {
+		writeJSON(w, http.StatusBadRequest, detail("The project folder must be an absolute path on the host, e.g. /opt/stacks/app."))
+		return
+	}
+	f, err := s.Compose.SetMeta(r.Context(), id, body)
+	switch {
+	case errors.Is(err, composestore.ErrNotFound):
+		notFoundFile(w, id)
+	case err != nil:
+		writeJSON(w, http.StatusBadRequest, detail(err.Error()))
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"message": "Compose stack updated.", "compose_file": f.Info()})
+	}
+}
+
+func (s *Server) stackLinks(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Core.StackLinks(r.PathValue("file_id"))
+	s.result(w, v, err)
+}
+
+func (s *Server) checkCompose(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Core.ComposeCheck(r.Context(), r.PathValue("file_id"), hostParam(r))
+	s.result(w, v, err)
+}
+
+// maxCompanionSize caps one companion file (.env, env_file, config).
+const maxCompanionSize = 256 << 10
+
+// putCompanion adds or replaces a companion file: {path, content}. Its
+// content is stored encrypted and never returned.
+func (s *Server) putCompanion(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("file_id")
+	var body struct {
+		Path    *string `json:"path"`
+		Content *string `json:"content"`
+	}
+	if !readJSON(w, r, &body, false) {
+		return
+	}
+	if body.Path == nil || body.Content == nil {
+		bodyError(w, "path and content are required")
+		return
+	}
+	if len(*body.Content) > maxCompanionSize {
+		writeJSON(w, http.StatusRequestEntityTooLarge, detail("File too large (max 256 KiB)."))
+		return
+	}
+	if !utf8.ValidString(*body.Content) {
+		writeJSON(w, http.StatusBadRequest, detail("The file must be UTF-8 encoded text."))
+		return
+	}
+	p, err := s.Compose.SetCompanion(r.Context(), id, *body.Path, *body.Content)
+	switch {
+	case errors.Is(err, composestore.ErrNotFound):
+		notFoundFile(w, id)
+	case err != nil:
+		writeJSON(w, http.StatusBadRequest, detail(err.Error()))
+	default:
+		f, _ := s.Compose.Get(id)
+		writeJSON(w, http.StatusOK, map[string]any{"message": fmt.Sprintf("Saved %s.", p), "compose_file": f.Info()})
+	}
+}
+
+func (s *Server) deleteCompanion(w http.ResponseWriter, r *http.Request) {
+	id, p := r.PathValue("file_id"), r.PathValue("path")
+	ok, err := s.Compose.DeleteCompanion(r.Context(), id, p)
+	switch {
+	case errors.Is(err, composestore.ErrNotFound):
+		notFoundFile(w, id)
+	case err != nil:
+		s.fail(w, err)
+	case !ok:
+		writeJSON(w, http.StatusNotFound, detail(fmt.Sprintf("'%s' is not a file of this stack.", p)))
+	default:
+		f, _ := s.Compose.Get(id)
+		writeJSON(w, http.StatusOK, map[string]any{"message": fmt.Sprintf("Removed %s.", p), "compose_file": f.Info()})
+	}
 }
 
 func notFoundFile(w http.ResponseWriter, id string) {
@@ -398,14 +609,18 @@ func (s *Server) putCompose(w http.ResponseWriter, r *http.Request) {
 		bodyError(w, "content: Field required")
 		return
 	}
-	f, err := s.Compose.Update(r.Context(), id, *body.Content)
+	f, broken, err := s.Compose.Update(r.Context(), id, *body.Content)
 	switch {
 	case errors.Is(err, composestore.ErrNotFound):
 		writeJSON(w, http.StatusUnprocessableEntity, detail(fmt.Sprintf("Compose file '%s' not found.", id)))
 	case err != nil:
 		writeJSON(w, http.StatusUnprocessableEntity, detail(err.Error()))
 	default:
-		writeJSON(w, http.StatusOK, map[string]any{"message": "Compose file updated.", "compose_file": f.Info()})
+		if broken == nil {
+			broken = []composestore.Association{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"message": "Compose file updated.", "compose_file": f.Info(),
+			"broken_links": broken})
 	}
 }
 
@@ -422,17 +637,10 @@ func (s *Server) downloadCompose(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, f.Content)
 }
 
+// listAssociations lists the containers using a stored compose file, linked
+// by hand (via "manual") or matched automatically (via "auto").
 func (s *Server) listAssociations(w http.ResponseWriter, r *http.Request) {
-	out := []map[string]any{}
-	for _, a := range s.Compose.Associations() {
-		filename := "unknown"
-		if f, ok := s.Compose.Get(a.FileID); ok {
-			filename = f.Filename
-		}
-		out = append(out, map[string]any{"container_name": a.ContainerName, "file_id": a.FileID,
-			"service_name": a.ServiceName, "filename": filename, "host_id": a.HostID})
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.Core.Links())
 }
 
 func (s *Server) associate(w http.ResponseWriter, r *http.Request) {
@@ -467,14 +675,26 @@ func (s *Server) associate(w http.ResponseWriter, r *http.Request) {
 		"message": fmt.Sprintf("Associated '%s' with %s/%s.", *body.ContainerName, *body.FileID, *body.ServiceName)})
 }
 
+// disassociate stops a container using a stored compose file (it is
+// excluded from automatic matching when that would relink it).
 func (s *Server) disassociate(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	host := s.Core.AssociationHost(name, hostParam(r))
-	if host != "" {
+	if err := s.Core.Unlink(r.Context(), name, s.Core.AssociationHost(name, hostParam(r))); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": fmt.Sprintf("Association removed for '%s'.", name)})
+}
+
+// resetAssociation drops a container's manual link or exclusion, so it is
+// matched automatically again.
+func (s *Server) resetAssociation(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if host := s.Core.AssociationHost(name, hostParam(r)); host != "" {
 		if err := s.Compose.Disassociate(r.Context(), host, name); err != nil {
 			s.fail(w, err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"message": fmt.Sprintf("Association removed for '%s'.", name)})
+	writeJSON(w, http.StatusOK, map[string]any{"message": fmt.Sprintf("'%s' is matched automatically again.", name)})
 }

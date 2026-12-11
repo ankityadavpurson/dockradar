@@ -358,6 +358,9 @@ func (c *Core) ForgetHost(hostID string) {
 		}
 	}
 	c.mu.Unlock()
+	if err := c.Compose.ForgetHost(context.Background(), hostID); err != nil {
+		c.Log.Warn("could not unpin compose stacks from a removed host", "host", hostID, "error", err)
+	}
 }
 
 // label prefixes progress lines: [name], or [host/name] with several hosts.
@@ -513,10 +516,12 @@ type ContainerOut struct {
 	DigestVerified bool        `json:"digest_verified"`
 	ErrorMessage   *string     `json:"error_message"`
 	Compose        *ComposeOut `json:"compose"`
-	HostID         string      `json:"host_id"`
-	HostName       string      `json:"host_name"`
-	HostOnline     bool        `json:"host_online"`
-	AutoUpdate     string      `json:"auto_update"` // off | pull | compose
+	// ComposeSource is how a compose update would run, and why.
+	ComposeSource composestore.Source `json:"compose_source"`
+	HostID        string              `json:"host_id"`
+	HostName      string              `json:"host_name"`
+	HostOnline    bool                `json:"host_online"`
+	AutoUpdate    string              `json:"auto_update"` // off | pull | compose
 }
 
 func strPtr(s string) *string {
@@ -553,6 +558,7 @@ func (c *Core) out(ct Container) ContainerOut {
 	if cl := ct.Compose; cl != nil {
 		o.Compose = &ComposeOut{Project: cl.Project, Service: cl.Service, Reachable: cl.Reachable, Writable: cl.Writable}
 	}
+	o.ComposeSource = c.composeSource(ct.HostID, ct.Name, &ct)
 	return o
 }
 
@@ -585,12 +591,8 @@ func (c *Core) Details(ctx context.Context, name, hostID string) (map[string]any
 	o := c.out(ct)
 	d := ct.Details
 	var compose any
-	if a, ok := c.Compose.Association(ct.HostID, ct.Name); ok {
-		filename := "unknown"
-		if f, ok := c.Compose.Get(a.FileID); ok {
-			filename = f.Filename
-		}
-		compose = map[string]any{"filename": filename, "service_name": a.ServiceName}
+	if s := o.ComposeSource; s.Mode == composestore.ModeStored {
+		compose = map[string]any{"filename": s.Filename, "service_name": s.Service, "label": s.Label, "via": s.Via}
 	}
 	orEmpty := func(v any, empty any) any {
 		if v == nil {
@@ -614,6 +616,35 @@ func (c *Core) Details(ctx context.Context, name, hostID string) (map[string]any
 		"hostname": d.Hostname, "user": d.User, "working_dir": d.WorkingDir,
 		"compose": compose, "host_id": ct.HostID, "host_name": ct.HostName,
 	}, nil
+}
+
+// StreamLogs streams a container's live log lines from its host agent.
+// onReady is called once the container and agent are resolved, before any line.
+func (c *Core) StreamLogs(ctx context.Context, name, hostID string, tail int, follow bool, onReady func(), onLine func(string)) error {
+	ct, err := c.findFresh(ctx, name, hostID)
+	if err != nil {
+		return err
+	}
+	a, aerr := c.Hosts.Agent(ct.HostID)
+	if aerr != nil {
+		return agentErr(aerr)
+	}
+	if tail <= 0 {
+		tail = 200
+	}
+	if tail > 2000 {
+		tail = 2000
+	}
+	if onReady != nil {
+		onReady()
+	}
+	if err := a.StreamLogs(ctx, protocol.LogsRequest{Name: ct.Name, Tail: tail, Follow: follow}, onLine); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return agentErr(err)
+	}
+	return nil
 }
 
 // ── progress & busy flags ───────────────────────────────────────────────────

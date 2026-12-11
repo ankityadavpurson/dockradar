@@ -19,6 +19,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/ankityadavpurson/dockradar/internal/hub/agents"
 	"github.com/ankityadavpurson/dockradar/internal/hub/composestore"
 	"github.com/ankityadavpurson/dockradar/internal/hub/core"
@@ -83,6 +85,7 @@ type fakeAgent struct {
 	updates     []protocol.UpdateRequest
 	composeReqs []protocol.ComposeUpdateRequest
 	composeFile string
+	checks      []protocol.ComposeCheckRequest
 	block       chan struct{} // when set, Inventory waits on it
 }
 
@@ -146,6 +149,22 @@ func (f *fakeAgent) ComposeUpdate(_ context.Context, req protocol.ComposeUpdateR
 	return protocol.ComposeUpdateResult{Success: true, Message: "ok"}, nil
 }
 
+func (f *fakeAgent) ComposeCheck(_ context.Context, req protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error) {
+	f.mu.Lock()
+	f.checks = append(f.checks, req)
+	f.mu.Unlock()
+	return protocol.ComposeCheckResult{OK: true, ProjectDir: req.ProjectDir, Items: []protocol.ComposeCheckItem{},
+		Errors: []string{}, Warnings: []string{}}, nil
+}
+
+func (f *fakeAgent) StreamLogs(_ context.Context, req protocol.LogsRequest, onLine func(string)) error {
+	if onLine != nil {
+		onLine("2026-12-11T10:00:00Z started " + req.Name)
+		onLine("2026-12-11T10:00:01Z listening on :80")
+	}
+	return nil
+}
+
 func (f *fakeAgent) gotUpdates() []protocol.UpdateRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -176,6 +195,7 @@ type hub struct {
 	core  *core.Core
 	agent *fakeAgent
 	set   *settings.Store
+	db    *store.DB
 	key   string
 }
 
@@ -200,6 +220,7 @@ func newHub(t *testing.T, env map[string]string, spa fstest.MapFS) *hub {
 	}
 	cr := creds.New(db, box, log)
 	cs := composestore.New(db, log)
+	cs.UseSecrets(box)
 	reg := registry.New(cr.Get, time.Hour, log)
 	rs := fakeRegistry(t)
 	reg.HubAPI, reg.BaseURL = rs.URL+"/hub/v2", func(string) string { return rs.URL }
@@ -238,7 +259,7 @@ func newHub(t *testing.T, env map[string]string, spa fstest.MapFS) *hub {
 	t.Cleanup(srv.Close)
 	t.Cleanup(c.Wait)
 	t.Cleanup(hosts.Close)
-	return &hub{t: t, hosts: hosts, srv: srv, core: c, agent: fa, set: set, key: env["API_KEY"]}
+	return &hub{t: t, hosts: hosts, srv: srv, core: c, agent: fa, set: set, db: db, key: env["API_KEY"]}
 }
 
 type resp struct {
@@ -408,6 +429,9 @@ func TestScanFlow(t *testing.T) {
 	if w := h.containers()["web"]; w["tag"] != "1.27" || w["update_status"] != "up_to_date" || w["digest_verified"] != true {
 		t.Fatalf("after update: %v", w)
 	}
+	if prog := h.do("GET", "/api/scan/status", nil).obj(t)["progress"].([]any); len(prog) == 0 || !strings.Contains(prog[0].(string), "Starting update: web") {
+		t.Fatalf("progress after single update = %v", prog)
+	}
 
 	// Results survive a restart of the core.
 	c2 := h.do("GET", "/api/containers/cache", nil).obj(t)
@@ -434,9 +458,8 @@ func TestBulkUpdates(t *testing.T) {
 	}
 	h.core.Wait()
 	prog := h.do("GET", "/api/scan/status", nil).obj(t)["progress"].([]any)
-	// The follow-up rescan clears the log; the update lines are gone but the
-	// container is updated.
-	if prog[len(prog)-1] != "✅ Scan complete - 3 containers, 1 update(s) available." {
+	// The follow-up rescan preserves the update lines and appends the rescan lines.
+	if len(prog) < 2 || !strings.Contains(prog[0].(string), "Starting update 1/1: cache") || prog[len(prog)-1] != "✅ Scan complete - 3 containers, 1 update(s) available." {
 		t.Fatalf("progress after update = %q", prog)
 	}
 	if c := h.containers()["cache"]; c["update_status"] != "up_to_date" {
@@ -499,6 +522,54 @@ func TestDetailsAndRemove(t *testing.T) {
 	wantDetail(t, h.do("DELETE", "/api/containers/cache", nil), 404, "Container 'cache' not found.")
 }
 
+func TestContainerLogs(t *testing.T) {
+	h := newHub(t, nil, nil)
+	wantDetail(t, h.do("GET", "/api/containers/nope/logs", nil), 404, "Container 'nope' not found.")
+	r := h.do("GET", "/api/containers/web/logs?tail=50&follow=0", nil)
+	if r.status != 200 {
+		t.Fatalf("logs status = %d %s", r.status, r.body)
+	}
+	if !strings.Contains(string(r.body), `data: "2026-12-11T10:00:00Z started web"`) || !strings.Contains(string(r.body), "event: done") {
+		t.Fatalf("logs body = %q", string(r.body))
+	}
+
+	// JSON polling mode
+	jr := h.do("GET", "/api/containers/web/logs?tail=50&follow=0&format=json", nil).obj(t)
+	lines, _ := jr["lines"].([]any)
+	if len(lines) != 2 || lines[0] != "2026-12-11T10:00:00Z started web" {
+		t.Fatalf("json logs = %v", jr)
+	}
+
+	// WebSocket live mode
+	wsURL := "ws" + strings.TrimPrefix(h.srv.URL, "http") + "/api/containers/web/logs/ws?tail=50"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.CloseNow()
+	var got []string
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			break
+		}
+		var msg map[string]any
+		if err := json.Unmarshal(data, &msg); err != nil {
+			t.Fatalf("ws msg unmarshal: %v", err)
+		}
+		if msg["type"] == "line" {
+			got = append(got, msg["line"].(string))
+		} else if msg["type"] == "done" {
+			break
+		}
+	}
+	if len(got) != 2 || got[0] != "2026-12-11T10:00:00Z started web" {
+		t.Fatalf("ws lines = %v", got)
+	}
+}
+
 func uploadBody(t *testing.T, name, content string) ([]byte, string) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -540,7 +611,8 @@ func TestComposeStoredFlow(t *testing.T) {
 	if len(as) != 1 || as[0].(map[string]any)["filename"] != "docker-compose.yml" {
 		t.Fatalf("associations = %v", as)
 	}
-	if d := h.do("GET", "/api/containers/web/details", nil).obj(t); !reflect.DeepEqual(d["compose"], map[string]any{"filename": "docker-compose.yml", "service_name": "web"}) {
+	if d := h.do("GET", "/api/containers/web/details", nil).obj(t); !reflect.DeepEqual(d["compose"], map[string]any{"filename": "docker-compose.yml", "service_name": "web",
+		"label": "docker-compose.yml", "via": "manual"}) {
 		t.Fatalf("details compose = %v", d["compose"])
 	}
 
@@ -574,7 +646,8 @@ func TestComposeStoredFlow(t *testing.T) {
 	if r := h.do("DELETE", "/api/compose/associate/web", nil).obj(t); r["message"] != "Association removed for 'web'." {
 		t.Fatalf("disassociate = %v", r)
 	}
-	wantDetail(t, h.do("GET", "/api/containers/web/compose-diff", nil), 400, "No compose project found for 'web' (no readable compose file, no association).")
+	wantDetail(t, h.do("GET", "/api/containers/web/compose-diff", nil), 400, "No compose project found for 'web'. Upload its "+
+		"compose file (Compose files), or ensure its compose file is readable by DockRadar.")
 	if r := h.do("DELETE", "/api/compose/"+id, nil).obj(t); r["message"] != fmt.Sprintf("Compose file '%s' deleted.", id) {
 		t.Fatalf("delete = %v", r)
 	}
@@ -602,6 +675,130 @@ func TestComposeLabelMode(t *testing.T) {
 	h.core.Wait()
 	if req := h.agent.gotCompose()[0]; req.Mode != "labels" || req.TargetImage != "nginx:1.27" {
 		t.Fatalf("agent got %+v", req)
+	}
+	src := h.containers()["web"]["compose_source"].(map[string]any)
+	if src["mode"] != "labels" || src["via"] != "labels" || src["status"] != "ok" {
+		t.Fatalf("compose_source = %v", src)
+	}
+
+	// An upload is matched to the project automatically, but the container's
+	// own (readable) file still wins and the stack is listed as a candidate.
+	b, ct := uploadBody(t, "compose.yml", "services:\n  web:\n    image: nginx:1.25\n")
+	cf := h.do("POST", "/api/compose", b, "Content-Type", ct).obj(t)["compose_file"].(map[string]any)
+	id := cf["file_id"].(string)
+	if cf["project"] != "app" || cf["host_id"] != "local" || cf["project_dir"] != "/srv/app" {
+		t.Fatalf("inferred stack = %v", cf)
+	}
+	src = h.containers()["web"]["compose_source"].(map[string]any)
+	if src["mode"] != "labels" || len(src["candidates"].([]any)) != 1 {
+		t.Fatalf("compose_source with a stack = %v", src)
+	}
+	// A manual link beats the container's own file.
+	h.do("POST", "/api/compose/associate", map[string]any{"container_name": "web", "file_id": id, "service_name": "web"})
+	if src := h.containers()["web"]["compose_source"].(map[string]any); src["mode"] != "stored" || src["via"] != "manual" {
+		t.Fatalf("compose_source when linked = %v", src)
+	}
+	h.do("POST", "/api/containers/web/compose-update", nil)
+	h.core.Wait()
+	if req := h.agent.gotCompose()[1]; req.Mode != "stored" || req.FileID != id || req.Project != "app" || req.ProjectDir != "/srv/app" {
+		t.Fatalf("agent got %+v", req)
+	}
+}
+
+func TestComposeStacks(t *testing.T) {
+	h := newHub(t, nil, nil)
+	// web runs in project "app", but the agent can't read its compose file.
+	h.agent.mu.Lock()
+	h.agent.cs[0].Compose = &protocol.ComposeLabels{Project: "app", Service: "web", ConfigFiles: []string{"/srv/app/compose.yml"},
+		WorkingDir: "/srv/app"}
+	h.agent.mu.Unlock()
+	h.scan()
+	if src := h.containers()["web"]["compose_source"].(map[string]any); src["status"] != "none" {
+		t.Fatalf("before upload = %v", src)
+	}
+
+	b, ct := uploadBody(t, "docker-compose.yml", "services:\n  web:\n    image: nginx:1.25\n    env_file: app.env\n  cache:\n    image: redis:7\n")
+	cf := h.do("POST", "/api/compose", b, "Content-Type", ct).obj(t)["compose_file"].(map[string]any)
+	id := cf["file_id"].(string)
+	if cf["project"] != "app" {
+		t.Fatalf("project not inferred: %v", cf)
+	}
+	// web is matched automatically; cache (redis, no labels) is suggested.
+	if src := h.containers()["web"]["compose_source"].(map[string]any); src["mode"] != "stored" || src["via"] != "auto" || src["file_id"] != id {
+		t.Fatalf("auto match = %v", src)
+	}
+	as := h.do("GET", "/api/compose/associations", nil).json(t).([]any)
+	if len(as) != 1 || as[0].(map[string]any)["via"] != "auto" {
+		t.Fatalf("associations = %v", as)
+	}
+	links := h.do("GET", "/api/compose/"+id+"/links", nil).obj(t)
+	svcs := links["services"].([]any)
+	if len(svcs) != 2 || len(svcs[0].(map[string]any)["containers"].([]any)) != 1 {
+		t.Fatalf("links services = %v", svcs)
+	}
+	suggested := map[string]any{}
+	for _, sg := range links["suggestions"].([]any) {
+		suggested[sg.(map[string]any)["container_name"].(string)] = sg.(map[string]any)["service"]
+	}
+	if suggested["cache"] != "cache" || suggested["web"] != nil {
+		t.Fatalf("suggestions = %v", links["suggestions"])
+	}
+	if l := h.do("GET", "/api/compose", nil).json(t).([]any); l[0].(map[string]any)["matched"] != float64(1) {
+		t.Fatalf("list = %v", l)
+	}
+
+	// Unlinking an automatic match excludes it; reset brings it back.
+	h.do("DELETE", "/api/compose/associate/web", nil)
+	if src := h.containers()["web"]["compose_source"].(map[string]any); src["status"] != "excluded" {
+		t.Fatalf("after unlink = %v", src)
+	}
+	h.do("POST", "/api/compose/associate/web/reset", nil)
+	if src := h.containers()["web"]["compose_source"].(map[string]any); src["via"] != "auto" {
+		t.Fatalf("after reset = %v", src)
+	}
+
+	// Stack settings.
+	wantDetail(t, h.do("PATCH", "/api/compose/"+id, map[string]any{"project": "Bad Name"}), 400,
+		"A project name may only contain lowercase letters, digits, '_' and '-', and must start with a letter or digit.")
+	wantDetail(t, h.do("PATCH", "/api/compose/"+id, map[string]any{"project_dir": "srv/app"}), 400,
+		"The project folder must be an absolute path on the host, e.g. /opt/stacks/app.")
+	wantDetail(t, h.do("PATCH", "/api/compose/"+id, map[string]any{"host_id": "nope"}), 400, "Host 'nope' not found.")
+	if r := h.do("PATCH", "/api/compose/"+id, map[string]any{"label": "My app", "project_dir": ""}).obj(t); r["compose_file"].(map[string]any)["label"] != "My app" {
+		t.Fatalf("patch = %v", r)
+	}
+
+	// Companion files: stored encrypted, sent to the agent without a project folder.
+	wantDetail(t, h.do("PUT", "/api/compose/"+id+"/companions", map[string]any{"path": "../x.env", "content": "A=1"}), 400,
+		"The path must stay inside the project folder.")
+	if r := h.do("PUT", "/api/compose/"+id+"/companions", map[string]any{"path": "app.env", "content": "SECRET=1\n"}).obj(t); !reflect.DeepEqual(r["compose_file"].(map[string]any)["companions"], []any{"app.env"}) {
+		t.Fatalf("put companion = %v", r)
+	}
+	var stored string
+	_ = h.db.QueryRow("SELECT content FROM compose_stack_files").Scan(&stored)
+	if strings.Contains(stored, "SECRET") {
+		t.Fatal("companion stored in plain text")
+	}
+	h.do("POST", "/api/containers/web/compose-update", nil)
+	h.core.Wait()
+	req := h.agent.gotCompose()[0]
+	if req.Mode != "stored" || req.Project != "app" || req.ProjectDir != "" || len(req.Files) != 1 || req.Files[0].Content != "SECRET=1\n" {
+		t.Fatalf("agent got %+v", req)
+	}
+	if chk := h.do("GET", "/api/compose/"+id+"/check", nil).obj(t); chk["ok"] != true {
+		t.Fatalf("check = %v", chk)
+	}
+	if r := h.do("DELETE", "/api/compose/"+id+"/companions/app.env", nil).obj(t); r["message"] != "Removed app.env." {
+		t.Fatalf("delete companion = %v", r)
+	}
+
+	// Editing out a linked service flags the link instead of dropping it.
+	h.do("POST", "/api/compose/associate", map[string]any{"container_name": "cache", "file_id": id, "service_name": "cache"})
+	r := h.do("PUT", "/api/compose/"+id, map[string]any{"content": "services:\n  web:\n    image: nginx:1.25\n"}).obj(t)
+	if bl := r["broken_links"].([]any); len(bl) != 1 || bl[0].(map[string]any)["container_name"] != "cache" {
+		t.Fatalf("broken_links = %v", r["broken_links"])
+	}
+	if src := h.containers()["cache"]["compose_source"].(map[string]any); src["status"] != "service_missing" {
+		t.Fatalf("broken link source = %v", src)
 	}
 }
 

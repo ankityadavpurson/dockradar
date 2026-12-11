@@ -33,15 +33,19 @@ type Agent interface {
 	Inventory(ctx context.Context) (protocol.Inventory, error)
 	Update(ctx context.Context, req protocol.UpdateRequest, progress func(string)) (protocol.UpdateResult, error)
 	Remove(ctx context.Context, req protocol.RemoveRequest) (protocol.RemoveResult, error)
+	StreamLogs(ctx context.Context, req protocol.LogsRequest, onLine func(string)) error
 	ComposeRead(ctx context.Context, req protocol.ComposeReadRequest) (protocol.ComposeFile, error)
 	ComposeUpdate(ctx context.Context, req protocol.ComposeUpdateRequest, progress func(string)) (protocol.ComposeUpdateResult, error)
+	ComposeCheck(ctx context.Context, req protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error)
 }
 
 // Errors.
 var (
 	ErrOffline  = errors.New("host is offline")
 	ErrNotFound = errors.New("host not found")
-	ErrIsLocal  = errors.New("the local host is managed by the hub itself (set LOCAL_AGENT=false to drop it)")
+	// ErrUnsupported: the agent is older than the request.
+	ErrUnsupported = errors.New("the host's agent doesn't support this; update the agent")
+	ErrIsLocal     = errors.New("the local host is managed by the hub itself (set LOCAL_AGENT=false to drop it)")
 )
 
 // ValidationError carries a message per field.

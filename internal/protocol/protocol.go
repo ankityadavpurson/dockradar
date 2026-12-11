@@ -111,6 +111,13 @@ type RemoveResult struct {
 	Removed bool `json:"removed"`
 }
 
+// LogsRequest asks an agent to stream (or tail) a container's logs.
+type LogsRequest struct {
+	Name   string `json:"name"`
+	Tail   int    `json:"tail,omitempty"`
+	Follow bool   `json:"follow,omitempty"`
+}
+
 // ComposeReadRequest asks for a container's own compose file (label mode).
 type ComposeReadRequest struct {
 	Name string `json:"name"`
@@ -138,10 +145,56 @@ type ComposeUpdateRequest struct {
 	Filename string `json:"filename,omitempty"` // original upload name, for messages
 	Content  string `json:"content,omitempty"`
 	Service  string `json:"service,omitempty"`
+	// Stored mode: the compose project (when the container has no labels),
+	// the real project folder on the host ("" = the stack's own folder on
+	// the agent) and the companion files (.env, env_file targets) written
+	// into the stack's own folder.
+	Project    string          `json:"project,omitempty"`
+	ProjectDir string          `json:"project_dir,omitempty"`
+	Files      []CompanionFile `json:"files,omitempty"`
 	// Label mode: move the service to this image first (pinned tags).
 	TargetImage    string         `json:"target_image,omitempty"`
 	TimeoutSeconds int            `json:"timeout_seconds"`
 	Auth           []RegistryAuth `json:"auth,omitempty"`
+}
+
+// CompanionFile is a file a stored compose file needs next to it, by path
+// relative to the project folder.
+type CompanionFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+// ComposeCheckRequest checks a stored compose file can run on the host: the
+// files it refers to exist and `docker compose config` accepts it. Only the
+// stored-mode fields of the update request are used.
+type ComposeCheckRequest = ComposeUpdateRequest
+
+// Compose check item states.
+const (
+	CheckFound   = "found"
+	CheckMissing = "missing"
+	CheckBlocked = "blocked" // can't work without a project folder
+)
+
+// ComposeCheckItem is one file or folder the compose file refers to.
+type ComposeCheckItem struct {
+	Kind     string `json:"kind"` // composeedit.Ref*
+	Path     string `json:"path"`
+	Service  string `json:"service,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+	State    string `json:"state"`
+	Message  string `json:"message,omitempty"`
+}
+
+// ComposeCheckResult is the outcome of a preflight check. OK is false when
+// the update must not run; Warnings don't stop it.
+type ComposeCheckResult struct {
+	OK         bool               `json:"ok"`
+	ProjectDir string             `json:"project_dir"` // the folder paths resolve against
+	Items      []ComposeCheckItem `json:"items"`
+	Errors     []string           `json:"errors"`
+	Warnings   []string           `json:"warnings"`
 }
 
 // ComposeUpdateResult is the outcome of a compose update.

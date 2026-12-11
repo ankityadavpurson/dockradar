@@ -63,10 +63,60 @@ async function request(method, path, body) {
 /** Identifies a container across hosts (names are only unique per host). */
 export const containerKey = (c) => `${c?.host_id ?? ''}/${c?.name}`
 
-/** Key of a compose association, matching containerKey. */
-export const associationKey = (a) => `${a?.host_id ?? ''}/${a?.container_name}`
 
 const hostQuery = (c) => (c.host_id ? `?host=${encodeURIComponent(c.host_id)}` : '')
+
+/**
+ * Whether a compose update can run for a container: its resolved
+ * compose_source (a manual link, its own compose file, or an automatic stack
+ * match) is usable.
+ */
+export const composeUsable = (c) => {
+  const s = c?.compose_source
+  return s ? !!s.mode && s.status === 'ok' : !!c?.compose
+}
+
+/** The compose service a container's update would run. */
+export const composeServiceOf = (c) => c?.compose_source?.service || c?.compose?.service
+
+/** One-line description of a container's compose source. */
+export function describeComposeSource(s) {
+  if (!s) return null
+  switch (s.status) {
+    case 'conflict':
+      return `matches several stacks (${(s.candidates || []).map(x => `${x.label}/${x.service}`).join(', ')}) - pick one`
+    case 'service_missing':
+      return `linked to ${s.label} / ${s.service}, which the file no longer defines`
+    case 'excluded':
+      return 'automatic matching turned off'
+    case 'none':
+      return null
+  }
+  if (s.mode === 'labels') return `its own compose file (project ${s.project})`
+  return `${s.label} / ${s.service} - ${s.via === 'manual' ? 'linked by hand' : 'matched automatically'}`
+}
+
+/**
+ * Display names for stored compose files: the stack label; when two share
+ * one, the project tells them apart ("docker-compose.yml · myapp"), or a
+ * short id when that's shared too.
+ */
+export function buildFileLabels(composeFiles) {
+  const nameOf = f => f.label || f.filename
+  const count = {}, withProject = {}
+  for (const f of composeFiles) {
+    count[nameOf(f)] = (count[nameOf(f)] || 0) + 1
+    const k = `${nameOf(f)}\0${f.project || ''}`
+    withProject[k] = (withProject[k] || 0) + 1
+  }
+  return composeFiles.reduce((acc, f) => {
+    const name = nameOf(f)
+    if (count[name] === 1) acc[f.file_id] = name
+    else if (f.project && withProject[`${name}\0${f.project}`] === 1) acc[f.file_id] = `${name} · ${f.project}`
+    else acc[f.file_id] = `${name} · #${f.file_id.slice(-6)}`
+    return acc
+  }, {})
+}
 
 /** Path of a container route, with ?host= so names repeated across hosts resolve. */
 const cpath = (c, suffix = '') => `/containers/${encodeURIComponent(c.name)}${suffix}${hostQuery(c)}`
@@ -82,6 +132,90 @@ export const api = {
   getContainer:     (c)          => request('GET',    cpath(c)),
   containerDetails: (c)          => request('GET',    cpath(c, '/details')),
   deleteContainer:  (c)          => request('DELETE', cpath(c)),
+
+  // Logs (JSON polling + WebSocket live stream)
+  fetchLogs: (c, { tail = 200 } = {}) => {
+    const q = new URLSearchParams({ tail: String(tail), follow: '0', format: 'json' })
+    if (c.host_id) q.set('host', c.host_id)
+    return request('GET', `/containers/${encodeURIComponent(c.name)}/logs?${q}`)
+  },
+
+  openLogsSocket: (c, { tail = 200, onOpen, onLine, onError, onDone } = {}) => {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const q = new URLSearchParams({ tail: String(tail) })
+    if (c.host_id) q.set('host', c.host_id)
+    const key = getApiKey()
+    if (key) q.set('api_key', key)
+    const ws = new WebSocket(`${proto}//${window.location.host}${BASE}/containers/${encodeURIComponent(c.name)}/logs/ws?${q}`)
+    let closedByClient = false
+    ws.onopen = () => onOpen?.()
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data)
+        if (msg.type === 'line') onLine?.(msg.line)
+        else if (msg.type === 'error') onError?.(msg.error)
+        else if (msg.type === 'done') onDone?.()
+      } catch {
+        onLine?.(ev.data)
+      }
+    }
+    ws.onerror = () => {
+      if (!closedByClient) onError?.('WebSocket connection error')
+    }
+    ws.onclose = () => {
+      if (!closedByClient) onDone?.()
+    }
+    return {
+      close: () => {
+        closedByClient = true
+        ws.close()
+      },
+    }
+  },
+
+  // Logs (SSE stream)
+  streamLogs: async (c, { tail = 200, follow = true, signal, onLine, onError, onDone } = {}) => {
+    const q = new URLSearchParams({ tail: String(tail), follow: follow ? '1' : '0' })
+    if (c.host_id) q.set('host', c.host_id)
+    const res = await fetch(`${BASE}/containers/${encodeURIComponent(c.name)}/logs?${q}`, {
+      headers: { ...authHeaders() },
+      signal,
+    })
+    if (!res.ok) throw await parseError(res)
+    if (!res.body) { onDone?.(); return }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    let eventName = 'message'
+    const dispatch = (block) => {
+      let data = ''
+      eventName = 'message'
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim()
+        else if (line.startsWith('data:')) data += line.slice(5).trimStart() + '\n'
+      }
+      data = data.replace(/\n$/, '')
+      if (!data && eventName === 'message') return
+      if (eventName === 'done') { onDone?.(); return }
+      if (eventName === 'log_error') {
+        try { onError?.(JSON.parse(data)) } catch { onError?.(data) }
+        return
+      }
+      try { onLine?.(JSON.parse(data)) } catch { onLine?.(data) }
+    }
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const parts = buf.split(/\r?\n\r?\n/)
+      buf = parts.pop() ?? ''
+      for (const part of parts) {
+        if (part.trim()) dispatch(part)
+      }
+    }
+    if (buf.trim()) dispatch(buf)
+    onDone?.()
+  },
 
   // Scan
   triggerScan:      ()           => request('POST',   '/scan'),
@@ -135,6 +269,12 @@ export const composeApi = {
   associations:  ()                              => request('GET',    '/compose/associations'),
   associate:     (c, fileId, svc)                => request('POST',   '/compose/associate', { container_name: c.name, host_id: c.host_id, file_id: fileId, service_name: svc }),
   disassociate:  (c)                             => request('DELETE', `/compose/associate/${encodeURIComponent(c.name)}${hostQuery(c)}`),
+  resetLink:     (c)                             => request('POST',   `/compose/associate/${encodeURIComponent(c.name)}/reset${hostQuery(c)}`),
+  patch:         (fileId, meta)                  => request('PATCH',  `/compose/${fileId}`, meta),
+  links:         (fileId)                        => request('GET',    `/compose/${fileId}/links`),
+  check:         (fileId, hostId)                => request('GET',    `/compose/${fileId}/check${hostId ? `?host=${encodeURIComponent(hostId)}` : ''}`),
+  putCompanion:  (fileId, path, content)         => request('PUT',    `/compose/${fileId}/companions`, { path, content }),
+  deleteCompanion: (fileId, path)                => request('DELETE', `/compose/${fileId}/companions/${path.split('/').map(encodeURIComponent).join('/')}`),
   updateViaCompose: (c)                          => request('POST',   cpath(c, '/compose-update')),
   getContent:        (fileId)                        => request('GET',    `/compose/${fileId}/content`),
   updateContent:     (fileId, text)                  => request('PUT',    `/compose/${fileId}`, { content: text }),

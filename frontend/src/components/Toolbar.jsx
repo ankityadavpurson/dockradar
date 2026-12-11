@@ -48,7 +48,7 @@ export default function Toolbar({
 
       <Divider orientation="vertical" className={SEP} />
 
-      <Button variant="flat" onClick={onOpenCompose} tooltip="Manage docker-compose files"
+      <Button variant="flat" onClick={onOpenCompose} tooltip="Compose stacks: link containers to their compose files"
         className={BTN}>
         <FileCode2Icon className={ICON} />
         Compose

@@ -7,7 +7,7 @@ import Container from 'xedonium/Container'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
 import radarLoader from '../assets/radar-loader.svg'
-import { AUTH_REQUIRED_EVENT, containerKey } from './api/client'
+import { AUTH_REQUIRED_EVENT, composeServiceOf, composeUsable, containerKey } from './api/client'
 import ConfirmDialog from './components/ConfirmDialog'
 import AutoUpdateDialog from './components/AutoUpdateDialog'
 import ContainerTable from './components/ContainerTable'
@@ -42,18 +42,20 @@ const lazyChunks = {
   ApiKeyPrompt:          () => import('./components/ApiKeyPrompt'),
   ComposeFileEditor:     () => import('./components/ComposeFileEditor'),
   ComposeLinkDialog:     () => import('./components/ComposeLinkDialog'),
-  ComposeManager:        () => import('./components/ComposeManager'),
+  ComposePage:           () => import('./components/ComposePage'),
   ComposeUpdateDialog:   () => import('./components/ComposeUpdateDialog'),
   ContainerDetailDrawer: () => import('./components/ContainerDetailDrawer'),
+  ContainerLogsDrawer:   () => import('./components/ContainerLogsDrawer'),
   ErrorDetailDialog:     () => import('./components/ErrorDetailDialog'),
   SettingsPage:          () => import('./components/SettingsPage'),
 }
 const ApiKeyPrompt          = lazy(lazyChunks.ApiKeyPrompt)
 const ComposeFileEditor     = lazy(lazyChunks.ComposeFileEditor)
 const ComposeLinkDialog     = lazy(lazyChunks.ComposeLinkDialog)
-const ComposeManager        = lazy(lazyChunks.ComposeManager)
+const ComposePage           = lazy(lazyChunks.ComposePage)
 const ComposeUpdateDialog   = lazy(lazyChunks.ComposeUpdateDialog)
 const ContainerDetailDrawer = lazy(lazyChunks.ContainerDetailDrawer)
+const ContainerLogsDrawer   = lazy(lazyChunks.ContainerLogsDrawer)
 const ErrorDetailDialog     = lazy(lazyChunks.ErrorDetailDialog)
 const SettingsPage          = lazy(lazyChunks.SettingsPage)
 
@@ -63,7 +65,8 @@ function prefetchLazyChunks() {
 }
 
 const SETTINGS_HASH = '#/settings'
-const pageFromHash = () => (window.location.hash === SETTINGS_HASH ? 'settings' : 'home')
+const COMPOSE_HASH = '#/compose'
+const pageFromHash = () => ({ [SETTINGS_HASH]: 'settings', [COMPOSE_HASH]: 'compose' })[window.location.hash] || 'home'
 
 const App = () => {
   const {
@@ -72,7 +75,7 @@ const App = () => {
     scanningKeys, scanOne, scanRegistry, setAutoUpdate, hosts,
     triggerScan, updateOne, updateSelected, updateAll, deleteContainer, testEmail,
     toggleSelect, selectAll, clearSelection,
-    associations, fetchAssociations, composeUpdateOne,
+    composeUpdateOne,
     logVisible, dismissLog, fetchHealth, fetchContainers, notify,
   } = useContainers()
 
@@ -85,7 +88,7 @@ const App = () => {
     return () => cancel(id)
   }, [initialLoading])
 
-  // ── Page (hash route: #/settings) ─────────────────────────────────────────
+  // ── Page (hash routes: #/settings, #/compose) ─────────────────────────────────────────
   const [page, setPage] = useState(pageFromHash)
   const settingsDirtyRef = useRef(false)
   const [pendingNav, setPendingNav] = useState(null)   // hash waiting on "discard changes?"
@@ -123,6 +126,7 @@ const App = () => {
   }, [])
 
   const openSettings = useCallback(() => { window.location.hash = SETTINGS_HASH }, [])
+  const openCompose = useCallback(() => { window.location.hash = COMPOSE_HASH }, [])
   // Set by "Add credentials" on a scan error; opens Settings → Registries with it filled in.
   const [registryPrefill, setRegistryPrefill] = useState(null)   // { host, image } | null
   useEffect(() => { if (page !== 'settings') setRegistryPrefill(null) }, [page])
@@ -136,16 +140,17 @@ const App = () => {
   const [search, setSearch] = useState('')
   const [filterOutdated, setFilterOutdated] = useState(false)
   const [hostFilter, setHostFilter] = useState('')          // host id | '' (all)
+  const [logsTarget, setLogsTarget] = useState(null)        // container for live log drawer
   const multiHost = hosts.length > 1
   const [confirmUpdate, setConfirmUpdate] = useState(null)  // ContainerInfo | null
   const [confirmDelete, setConfirmDelete] = useState(null)  // ContainerInfo | null
   const [confirmAuto, setConfirmAuto]     = useState(null)  // ContainerInfo | null - auto-update on/off
   const [confirmAll, setConfirmAll] = useState(false)
   const [confirmSel, setConfirmSel] = useState(false)
-  const [showCompose, setShowCompose] = useState(false)
   const [confirmCompose, setConfirmCompose] = useState(null) // ContainerInfo | null
   const [detail, setDetail] = useState(null)                 // { name, host_id, host_name } | null
   const [linkContainer, setLinkContainer] = useState(null)   // ContainerInfo | null
+  const [autoAfterLink, setAutoAfterLink] = useState(null)   // containerKey: reopen auto-update once linking ends
   const [editFile, setEditFile] = useState(null)             // { file_id, filename } | null
   const [errorDetail, setErrorDetail] = useState(null)       // ContainerInfo | null
 
@@ -183,10 +188,20 @@ const App = () => {
     if (hostFilter && !hosts.some(h => h.id === hostFilter)) setHostFilter('')
   }, [hosts, hostFilter])
 
-  // Container + association backing the details drawer (drives its action buttons).
+  // Container backing the details drawer (its compose_source drives the actions).
   const detailKey       = detail ? containerKey(detail) : null
   const detailContainer = detail ? containers.find(c => containerKey(c) === detailKey) : null
-  const detailAssoc     = detail ? associations[detailKey] : undefined
+  // After a compose link changes: containers carry their compose_source.
+  const refreshCompose  = useCallback(() => fetchContainers(), [fetchContainers])
+
+  // "Link a compose file" from the auto-update dialog: once the link dialog
+  // closes (linked or not), reopen auto-update with the refreshed container.
+  useEffect(() => {
+    if (!autoAfterLink || linkContainer) return
+    const c = containers.find(x => containerKey(x) === autoAfterLink)
+    setAutoAfterLink(null)
+    if (c) setConfirmAuto(c)
+  }, [autoAfterLink, linkContainer, containers])
   const openDetail      = c => setDetail({ name: c.name, host_id: c.host_id, host_name: c.host_name })
 
   // Hosts whose agent isn't connected (their containers show the last known state).
@@ -263,6 +278,21 @@ const App = () => {
             />
           </Suspense>
         </Container>
+      ) : page === 'compose' ? (
+        <Container as="main" maxWidth="max-w-[1400px]" className="pt-4 md:pt-6">
+          <Suspense fallback={
+            <Stack align="center" justify="center" className="py-16">
+              <Loader variant="inline" label="Loading compose stacks…" />
+            </Stack>
+          }>
+            <ComposePage
+              containers={containers}
+              hosts={hosts}
+              onBack={openHome}
+              onChanged={refreshCompose}
+            />
+          </Suspense>
+        </Container>
       ) : (
       <Container as="main" maxWidth="max-w-[1400px]" className="pt-2 pb-4 md:pt-3 md:pb-6">
 
@@ -318,7 +348,7 @@ const App = () => {
           onUpdateAll={() => setConfirmAll(true)}
           onSelectAll={() => selectAll(visible)}
           onClearSelection={clearSelection}
-          onOpenCompose={() => setShowCompose(true)}
+          onOpenCompose={openCompose}
           showFirstRunHint={showFirstRunHint}
         />
 
@@ -366,9 +396,9 @@ const App = () => {
             onToggleSelect={toggleSelect}
             onConfirmUpdate={c => setConfirmUpdate(c)}
             onConfirmDelete={c => setConfirmDelete(c)}
-            associations={associations}
             onComposeUpdate={c => setConfirmCompose(c)}
             onShowDetails={openDetail}
+            onShowLogs={c => setLogsTarget(c)}
             onShowError={c => setErrorDetail(c)}
             onToggleAutoUpdate={c => setConfirmAuto(c)}
           />
@@ -432,11 +462,12 @@ If the new container doesn't stay running, the old one is restored.`}
       {/* Auto-update: choose a mode to enable, or confirm disabling */}
       <AutoUpdateDialog
         container={confirmAuto}
-        hasCompose={!!confirmAuto && (!!associations[containerKey(confirmAuto)] || !!confirmAuto.compose)}
-        composeService={confirmAuto && (associations[containerKey(confirmAuto)]?.service_name || confirmAuto.compose?.service)}
+        hasCompose={!!confirmAuto && composeUsable(confirmAuto)}
+        composeService={confirmAuto && composeServiceOf(confirmAuto)}
         composeUnavailable={health?.compose_cli === false}
         onConfirm={(c, mode) => { setAutoUpdate(c, mode); setConfirmAuto(null) }}
         onCancel={() => setConfirmAuto(null)}
+        onLinkCompose={c => { setConfirmAuto(null); setAutoAfterLink(containerKey(c)); setLinkContainer(c) }}
       />
 
       {/* Delete single */}
@@ -504,7 +535,6 @@ If the new container doesn't stay running, the old one is restored.`}
             hostId={detail.host_id}
             hostName={multiHost ? detail.host_name : undefined}
             container={detailContainer}
-            association={detailAssoc}
             composeCli={health?.compose_cli}
             isBusy={isBusy}
             onClose={() => setDetail(null)}
@@ -519,9 +549,11 @@ If the new container doesn't stay running, the old one is restored.`}
             }}
             onLinkCompose={() => { setLinkContainer(detailContainer); setDetail(null) }}
             onEditCompose={() => {
-              if (detailAssoc) setEditFile({ file_id: detailAssoc.file_id, filename: detailAssoc.filename })
+              const s = detailContainer?.compose_source
+              if (s?.file_id) setEditFile({ file_id: s.file_id, filename: s.filename })
               setDetail(null)
             }}
+            onComposeChanged={refreshCompose}
           />
         </Suspense>
       )}
@@ -532,8 +564,8 @@ If the new container doesn't stay running, the old one is restored.`}
           <ComposeLinkDialog
             container={linkContainer}
             onClose={() => setLinkContainer(null)}
-            onLinked={() => { fetchAssociations(); setLinkContainer(null) }}
-            onOpenManager={() => { setLinkContainer(null); setShowCompose(true) }}
+            onLinked={async () => { await refreshCompose(); setLinkContainer(null) }}
+            onOpenManager={() => { setAutoAfterLink(null); setLinkContainer(null); openCompose() }}
           />
         </Suspense>
       )}
@@ -549,18 +581,19 @@ If the new container doesn't stay running, the old one is restored.`}
           >
             <ComposeFileEditor
               file={editFile}
-              onSave={() => { fetchAssociations(); setEditFile(null) }}
+              onSave={() => { refreshCompose(); setEditFile(null) }}
             />
           </Modal>
         </Suspense>
       )}
 
-      {/* Compose Manager */}
-      {showCompose && (
-        <Suspense fallback={<Opening what="compose files" />}>
-          <ComposeManager
-            containers={containers}
-            onClose={() => { setShowCompose(false); fetchAssociations() }}
+      {/* Container live log drawer */}
+      {logsTarget && (
+        <Suspense fallback={<Opening what="live log" />}>
+          <ContainerLogsDrawer
+            container={logsTarget}
+            hostName={multiHost ? logsTarget.host_name : undefined}
+            onClose={() => setLogsTarget(null)}
           />
         </Suspense>
       )}

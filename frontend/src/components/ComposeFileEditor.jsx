@@ -9,11 +9,12 @@ import TextArea from 'xedonium/TextArea'
 import XCircleIcon from 'xedonium/icons/XCircle'
 import Flex from 'xedonium/Flex'
 import { composeApi } from '../api/client'
+import { EDITOR_CARD } from './compact'
 
 /**
  * Inline YAML editor for a stored compose file. Fetches the raw content on
  * mount, saves via `composeApi.updateContent`, and calls `onSave()` on success.
- * Shared by the Compose Manager and the details-drawer edit action.
+ * Shared by the Compose stacks page and the details-drawer edit action.
  */
 export default function ComposeFileEditor({ file, onSave, onCancel }) {
   const [content, setContent] = useState('')
@@ -32,8 +33,7 @@ export default function ComposeFileEditor({ file, onSave, onCancel }) {
     setSaving(true)
     setError(null)
     try {
-      await composeApi.updateContent(file.file_id, content)
-      onSave()
+      onSave(await composeApi.updateContent(file.file_id, content))
     } catch (e) {
       setError(e.message)
     } finally {
@@ -44,7 +44,7 @@ export default function ComposeFileEditor({ file, onSave, onCancel }) {
   return (
     <Card
       padded={false}
-      className="overflow-hidden"
+      className={`overflow-hidden ${EDITOR_CARD}`}
       title={
         <Flex as="span" align="center" gap={2} className="normal-case tracking-normal">
           <FileCode2Icon className="h-4 w-4 shrink-0 text-app-muted" />

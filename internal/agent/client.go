@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -29,8 +30,10 @@ type Backend interface {
 	Inventory(ctx context.Context) (protocol.Inventory, error)
 	Update(ctx context.Context, req protocol.UpdateRequest, progress func(string)) (protocol.UpdateResult, error)
 	Remove(ctx context.Context, req protocol.RemoveRequest) (protocol.RemoveResult, error)
+	StreamLogs(ctx context.Context, req protocol.LogsRequest, onLine func(string)) error
 	ComposeRead(ctx context.Context, req protocol.ComposeReadRequest) (protocol.ComposeFile, error)
 	ComposeUpdate(ctx context.Context, req protocol.ComposeUpdateRequest, progress func(string)) (protocol.ComposeUpdateResult, error)
+	ComposeCheck(ctx context.Context, req protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error)
 }
 
 // Client keeps a remote agent connected to its hub.
@@ -183,6 +186,8 @@ func (c *Client) Connect(ctx context.Context) error {
 
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
+	var cancelsMu sync.Mutex
+	cancels := map[string]context.CancelFunc{}
 	go c.pushInventory(sctx, k)
 	for {
 		env, err := k.read(sctx)
@@ -195,7 +200,28 @@ func (c *Client) Connect(ctx context.Context) error {
 		if env.ID == "" {
 			continue
 		}
-		go c.handle(sctx, k, env)
+		if env.Type == protocol.TypeCancel {
+			cancelsMu.Lock()
+			cancelReq := cancels[env.ID]
+			cancelsMu.Unlock()
+			if cancelReq != nil {
+				cancelReq()
+			}
+			continue
+		}
+		rctx, rcancel := context.WithCancel(sctx)
+		cancelsMu.Lock()
+		cancels[env.ID] = rcancel
+		cancelsMu.Unlock()
+		go func(e protocol.Envelope, rctx context.Context, rcancel context.CancelFunc) {
+			defer func() {
+				rcancel()
+				cancelsMu.Lock()
+				delete(cancels, e.ID)
+				cancelsMu.Unlock()
+			}()
+			c.handle(rctx, k, e)
+		}(env, rctx, rcancel)
 	}
 }
 
@@ -360,6 +386,11 @@ func (c *Client) handle(ctx context.Context, k *conn, env protocol.Envelope) {
 			c.Log.Info("removal requested", "container", req.Name)
 			out, err = b.Remove(ctx, req)
 		}
+	case protocol.TypeLogs:
+		var req protocol.LogsRequest
+		if decode(&req) {
+			err = b.StreamLogs(ctx, req, progress)
+		}
 	case protocol.TypeComposeRead:
 		var req protocol.ComposeReadRequest
 		if decode(&req) {
@@ -370,6 +401,11 @@ func (c *Client) handle(ctx context.Context, k *conn, env protocol.Envelope) {
 		if decode(&req) {
 			c.Log.Info("compose update requested", "container", req.Name, "mode", req.Mode)
 			out, err = b.ComposeUpdate(ctx, req, progress)
+		}
+	case protocol.TypeComposeCheck:
+		var req protocol.ComposeCheckRequest
+		if decode(&req) {
+			out, err = b.ComposeCheck(ctx, req)
 		}
 	default:
 		_ = k.send(ctx, protocol.Envelope{ID: env.ID, Type: protocol.TypeResult,

@@ -14,6 +14,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/agent"
 	"github.com/ankityadavpurson/dockradar/internal/composeedit"
 	"github.com/ankityadavpurson/dockradar/internal/hub/agents"
+	"github.com/ankityadavpurson/dockradar/internal/hub/composestore"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
 )
 
@@ -80,9 +81,15 @@ func (c *Core) UpdateOne(ctx context.Context, name, hostID string) (UpdateResult
 	}
 	defer c.endUpdate(ct.HostID)
 
+	c.clearProgress()
+	prefix := c.label(ct.HostName, ct.Name)
+	c.say(prefix + fmt.Sprintf("Starting update: %s", ct.Name))
+
 	a, err := c.Hosts.Agent(ct.HostID)
 	if err != nil {
-		return UpdateResultOut{}, agentErr(err)
+		ae := agentErr(err)
+		c.say(prefix + "✗ " + ae.Error())
+		return UpdateResultOut{}, ae
 	}
 	if ch, ok := c.checkOf(ct); !ct.pinnedByDigest() && (!ok || ch.latest == "" || ch.latest == "unknown") {
 		c.checkImage(ctx, ct.key())
@@ -91,13 +98,22 @@ func (c *Core) UpdateOne(ctx context.Context, name, hostID string) (UpdateResult
 	res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository, Tag: tag,
 		Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) {
 		c.Log.Info("update", "container", name, "msg", msg)
+		c.say(prefix + msg)
 	})
 	if err != nil {
-		return UpdateResultOut{}, agentErr(err)
+		ae := agentErr(err)
+		c.say(prefix + "✗ " + ae.Error())
+		return UpdateResultOut{}, ae
 	}
 	if res.Success {
 		c.Registry.Invalidate(ct.Repository)
 		c.afterUpdate(context.WithoutCancel(ctx), ct.HostID, ct.Name)
+	} else {
+		msg := res.Error
+		if msg == "" {
+			msg = "Update failed."
+		}
+		c.say(prefix + "✗ " + msg)
 	}
 	steps := res.Steps
 	if steps == nil {
@@ -275,7 +291,7 @@ type UpdateOutcome struct {
 func (c *Core) runUpdates(targets []Container, hosts []string, o updateOpts) []UpdateOutcome {
 	out := c.doUpdates(targets, hosts, o)
 	if c.beginScan() {
-		c.runScan()
+		c.runRescan()
 	}
 	return out
 }
@@ -407,24 +423,25 @@ type composeTarget struct {
 	mode, service, label string
 	fileID, filename     string // stored mode
 	labels               *protocol.ComposeLabels
+	src                  composestore.Source
 }
 
-// resolveCompose picks how to run compose for a container: its own project
-// when the agent can read the file (label mode), else an uploaded file
-// associated with it (stored mode).
+// resolveCompose picks how to run compose for a container (see
+// composestore.Resolve): a manual link to a stored file, else its own
+// project when the agent can read the file (label mode), else a stack it
+// matches automatically. nil when there is no usable source.
 func (c *Core) resolveCompose(hostID, name string, ct *Container) *composeTarget {
-	if ct != nil && ct.Compose != nil && ct.Compose.Reachable && len(ct.Compose.ConfigFiles) > 0 {
+	src := c.composeSource(hostID, name, ct)
+	if !src.Usable() {
+		return nil
+	}
+	if src.Mode == composestore.ModeLabels {
 		cl := ct.Compose
-		return &composeTarget{mode: protocol.ComposeModeLabels, service: cl.Service, labels: cl,
+		return &composeTarget{mode: protocol.ComposeModeLabels, service: cl.Service, labels: cl, src: src,
 			label: fmt.Sprintf("%s (project %s)", filepath.Base(cl.ConfigFiles[0]), cl.Project)}
 	}
-	if a, ok := c.Compose.Association(hostID, name); ok {
-		if f, ok := c.Compose.Get(a.FileID); ok {
-			return &composeTarget{mode: protocol.ComposeModeStored, service: a.ServiceName, label: f.Filename,
-				fileID: f.FileID, filename: f.Filename}
-		}
-	}
-	return nil
+	return &composeTarget{mode: protocol.ComposeModeStored, service: src.Service, label: src.Label,
+		fileID: src.FileID, filename: src.Filename, src: src}
 }
 
 // ComposeDiff shows the compose file now and with the image moved to the
@@ -440,14 +457,18 @@ func (c *Core) ComposeDiff(ctx context.Context, name, hostID string) (map[string
 	}
 	t := c.resolveCompose(ct.HostID, ct.Name, &ct)
 	if t == nil {
-		return nil, errf(http.StatusBadRequest, "No compose project found for '%s' (no readable compose file, no association).", name)
+		return nil, errf(http.StatusBadRequest, "%s", noComposeMsg(name, c.composeSource(ct.HostID, ct.Name, &ct)))
 	}
 	var content, filename, currentImage string
+	var check any // stored mode: the preflight, when the agent supports it
 	var fileID any
 	editable := false
 	if t.mode == protocol.ComposeModeStored {
 		f, _ := c.Compose.Get(t.fileID)
 		content, filename, fileID, editable = f.Content, f.Filename, f.FileID, true
+		if res, err := c.ComposeCheck(ctx, f.FileID, ct.HostID); err == nil {
+			check = res
+		}
 	} else {
 		a, err := c.Hosts.Agent(ct.HostID)
 		if err != nil {
@@ -478,7 +499,7 @@ func (c *Core) ComposeDiff(ctx context.Context, name, hostID string) (map[string
 		"will_update_file": hasChange, "project": t.label, "filename": filename, "file_id": fileID,
 		"current_image": currentImage, "latest_image": latestImage, "has_change": hasChange,
 		"current_content": content, "proposed_content": proposed, "update_status": c.out(ct).UpdateStatus,
-		"host_id": ct.HostID,
+		"host_id": ct.HostID, "via": t.src.Via, "check": check,
 	}, nil
 }
 
@@ -504,10 +525,13 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 	t := c.resolveCompose(hostID, name, ctp)
 	if t == nil {
 		c.endUpdate(hostID)
-		return nil, errf(http.StatusBadRequest, "No compose project found for '%s'. Associate a compose file "+
-			"(/api/compose/associate), or ensure its compose file is readable by DockRadar.", name)
+		return nil, errf(http.StatusBadRequest, "%s", noComposeMsg(name, c.composeSource(hostID, name, ctp)))
 	}
-	req, repo := c.composeRequest(name, t, ctp, false)
+	req, repo, err := c.composeRequest(ctx, name, t, ctp, false)
+	if err != nil {
+		c.endUpdate(hostID)
+		return nil, errf(http.StatusInternalServerError, "%v", err)
+	}
 	c.bg(func() { c.runComposeUpdate(hostID, req, repo) })
 	return map[string]any{"message": fmt.Sprintf("Compose update started for '%s'.", name), "poll": "/api/scan/status"}, nil
 }
@@ -516,7 +540,7 @@ func (c *Core) ComposeUpdate(ctx context.Context, name, hostID string) (map[stri
 // nil when the container doesn't exist any more). repo is its image
 // repository, when known.
 // With keepTag the compose file keeps the tag it has.
-func (c *Core) composeRequest(name string, t *composeTarget, ct *Container, keepTag bool) (req protocol.ComposeUpdateRequest, repo string) {
+func (c *Core) composeRequest(ctx context.Context, name string, t *composeTarget, ct *Container, keepTag bool) (req protocol.ComposeUpdateRequest, repo string, err error) {
 	req = protocol.ComposeUpdateRequest{Name: name, Mode: t.mode, Service: t.service,
 		TimeoutSeconds: c.Settings.Int("COMPOSE_TIMEOUT")}
 	if ct != nil {
@@ -528,14 +552,16 @@ func (c *Core) composeRequest(name string, t *composeTarget, ct *Container, keep
 	}
 	if t.mode == protocol.ComposeModeStored {
 		f, _ := c.Compose.Get(t.fileID)
-		req.FileID, req.Filename, req.Content = f.FileID, f.Filename, f.Content
+		if err := c.storedRequest(ctx, &req, f); err != nil {
+			return req, repo, err
+		}
 		if repo == "" {
 			if img := composeedit.ServiceImage(f.Content, t.service); img != "" {
 				req.Auth = c.Creds.AuthFor(img)
 			}
 		}
 	}
-	return req, repo
+	return req, repo, nil
 }
 
 // composeJob runs a compose update of one container within doUpdates. It
@@ -543,11 +569,16 @@ func (c *Core) composeRequest(name string, t *composeTarget, ct *Container, keep
 func (c *Core) composeJob(ctx context.Context, a agents.Agent, ct Container, prefix string, keepTag bool) (bool, string) {
 	t := c.resolveCompose(ct.HostID, ct.Name, &ct)
 	if t == nil {
-		c.say(prefix + "✗ No compose project found any more - skipped. Associate a compose file, or switch auto-update to pull + recreate.")
+		msg := noComposeMsg(ct.Name, c.composeSource(ct.HostID, ct.Name, &ct))
+		c.say(prefix + "✗ " + msg + " Skipped; or switch auto-update to pull + recreate.")
 		c.Log.Warn("compose update skipped: no compose project", "container", ct.Name, "host", ct.HostID)
-		return false, "No compose project found."
+		return false, msg
 	}
-	req, _ := c.composeRequest(ct.Name, t, &ct, keepTag)
+	req, _, err := c.composeRequest(ctx, ct.Name, t, &ct, keepTag)
+	if err != nil {
+		c.say(prefix + "✗ " + err.Error())
+		return false, err.Error()
+	}
 	res, err := a.ComposeUpdate(ctx, req, func(msg string) { c.say(prefix + msg) })
 	switch {
 	case err != nil:
@@ -590,10 +621,11 @@ func (c *Core) runComposeUpdate(hostID string, req protocol.ComposeUpdateRequest
 			}
 		default:
 			c.say(prefix + "✗ Compose update failed: " + res.Message)
+			c.Log.Warn("compose update failed", "container", req.Name, "host", hostID, "error", res.Message)
 		}
 	}()
 	if c.beginScan() {
-		c.runScan()
+		c.runRescan()
 	}
 }
 
