@@ -63,10 +63,60 @@ async function request(method, path, body) {
 /** Identifies a container across hosts (names are only unique per host). */
 export const containerKey = (c) => `${c?.host_id ?? ''}/${c?.name}`
 
-/** Key of a compose association, matching containerKey. */
-export const associationKey = (a) => `${a?.host_id ?? ''}/${a?.container_name}`
 
 const hostQuery = (c) => (c.host_id ? `?host=${encodeURIComponent(c.host_id)}` : '')
+
+/**
+ * Whether a compose update can run for a container: its resolved
+ * compose_source (a manual link, its own compose file, or an automatic stack
+ * match) is usable.
+ */
+export const composeUsable = (c) => {
+  const s = c?.compose_source
+  return s ? !!s.mode && s.status === 'ok' : !!c?.compose
+}
+
+/** The compose service a container's update would run. */
+export const composeServiceOf = (c) => c?.compose_source?.service || c?.compose?.service
+
+/** One-line description of a container's compose source. */
+export function describeComposeSource(s) {
+  if (!s) return null
+  switch (s.status) {
+    case 'conflict':
+      return `matches several stacks (${(s.candidates || []).map(x => `${x.label}/${x.service}`).join(', ')}) - pick one`
+    case 'service_missing':
+      return `linked to ${s.label} / ${s.service}, which the file no longer defines`
+    case 'excluded':
+      return 'automatic matching turned off'
+    case 'none':
+      return null
+  }
+  if (s.mode === 'labels') return `its own compose file (project ${s.project})`
+  return `${s.label} / ${s.service} - ${s.via === 'manual' ? 'linked by hand' : 'matched automatically'}`
+}
+
+/**
+ * Display names for stored compose files: the stack label; when two share
+ * one, the project tells them apart ("docker-compose.yml · myapp"), or a
+ * short id when that's shared too.
+ */
+export function buildFileLabels(composeFiles) {
+  const nameOf = f => f.label || f.filename
+  const count = {}, withProject = {}
+  for (const f of composeFiles) {
+    count[nameOf(f)] = (count[nameOf(f)] || 0) + 1
+    const k = `${nameOf(f)}\0${f.project || ''}`
+    withProject[k] = (withProject[k] || 0) + 1
+  }
+  return composeFiles.reduce((acc, f) => {
+    const name = nameOf(f)
+    if (count[name] === 1) acc[f.file_id] = name
+    else if (f.project && withProject[`${name}\0${f.project}`] === 1) acc[f.file_id] = `${name} · ${f.project}`
+    else acc[f.file_id] = `${name} · #${f.file_id.slice(-6)}`
+    return acc
+  }, {})
+}
 
 /** Path of a container route, with ?host= so names repeated across hosts resolve. */
 const cpath = (c, suffix = '') => `/containers/${encodeURIComponent(c.name)}${suffix}${hostQuery(c)}`
@@ -135,6 +185,12 @@ export const composeApi = {
   associations:  ()                              => request('GET',    '/compose/associations'),
   associate:     (c, fileId, svc)                => request('POST',   '/compose/associate', { container_name: c.name, host_id: c.host_id, file_id: fileId, service_name: svc }),
   disassociate:  (c)                             => request('DELETE', `/compose/associate/${encodeURIComponent(c.name)}${hostQuery(c)}`),
+  resetLink:     (c)                             => request('POST',   `/compose/associate/${encodeURIComponent(c.name)}/reset${hostQuery(c)}`),
+  patch:         (fileId, meta)                  => request('PATCH',  `/compose/${fileId}`, meta),
+  links:         (fileId)                        => request('GET',    `/compose/${fileId}/links`),
+  check:         (fileId, hostId)                => request('GET',    `/compose/${fileId}/check${hostId ? `?host=${encodeURIComponent(hostId)}` : ''}`),
+  putCompanion:  (fileId, path, content)         => request('PUT',    `/compose/${fileId}/companions`, { path, content }),
+  deleteCompanion: (fileId, path)                => request('DELETE', `/compose/${fileId}/companions/${path.split('/').map(encodeURIComponent).join('/')}`),
   updateViaCompose: (c)                          => request('POST',   cpath(c, '/compose-update')),
   getContent:        (fileId)                        => request('GET',    `/compose/${fileId}/content`),
   updateContent:     (fileId, text)                  => request('PUT',    `/compose/${fileId}`, { content: text }),

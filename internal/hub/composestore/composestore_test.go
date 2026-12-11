@@ -44,8 +44,8 @@ func TestSaveListAndReload(t *testing.T) {
 		t.Fatalf("second id = %q", g.FileID)
 	}
 	want := []Info{
-		{"web_db_1776793871", "docker-compose.yml", []string{"web", "db"}, "docker-compose.yml"},
-		{"web_db_1776793871_1", "docker-compose.yml", []string{"web", "db"}, "docker-compose.yml"},
+		{FileID: "web_db_1776793871", Filename: "docker-compose.yml", Services: []string{"web", "db"}, Label: "docker-compose.yml", Companions: []string{}},
+		{FileID: "web_db_1776793871_1", Filename: "docker-compose.yml", Services: []string{"web", "db"}, Label: "docker-compose.yml", Companions: []string{}},
 	}
 	if got := s.List(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("List = %+v", got)
@@ -67,7 +67,7 @@ func TestValidation(t *testing.T) {
 	if _, err := s.Save(ctx, "x.yml", "services: [\n"); err == nil || !strings.HasPrefix(err.Error(), "Invalid YAML: ") {
 		t.Fatalf("bad yaml: %v", err)
 	}
-	if _, err := s.Update(ctx, "nope", twoSvcs); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.Update(ctx, "nope", twoSvcs); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("update missing: %v", err)
 	}
 }
@@ -88,8 +88,12 @@ func TestAssociationsFollowFiles(t *testing.T) {
 		t.Fatalf("association = %+v", a)
 	}
 	// An update that drops a service keeps the file but services refresh.
-	if u, err := s.Update(ctx, f.FileID, "services:\n  web:\n    image: nginx:1.27\n"); err != nil || !reflect.DeepEqual(u.Services, []string{"web"}) {
+	u, broken, err := s.Update(ctx, f.FileID, "services:\n  web:\n    image: nginx:1.27\n")
+	if err != nil || !reflect.DeepEqual(u.Services, []string{"web"}) {
 		t.Fatalf("update: %+v %v", u, err)
+	}
+	if len(broken) != 1 || broken[0].ContainerName != "web-1" || broken[0].ServiceName != "db" {
+		t.Fatalf("broken links = %+v", broken)
 	}
 	if ok, _ := s.Delete(ctx, f.FileID); !ok {
 		t.Fatal("delete")
@@ -104,5 +108,24 @@ func TestAssociationsFollowFiles(t *testing.T) {
 	}
 	if ok, _ := s.Delete(ctx, f.FileID); ok {
 		t.Fatal("deleted twice")
+	}
+}
+
+func TestLinksBeforeStacksStayManual(t *testing.T) {
+	s, db := setup(t)
+	f, _ := s.Save(ctx, "c.yml", twoSvcs)
+	// A row written the way schema 3 did (no kind column given).
+	if _, err := db.Exec("INSERT INTO compose_associations(host_id, container_name, file_id, service_name) VALUES('local', 'web-1', ?, 'web')", f.FileID); err != nil {
+		t.Fatal(err)
+	}
+	again := New(db, nil)
+	if err := again.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := again.Association("local", "web-1"); !ok || a.Kind != KindLink {
+		t.Fatalf("association = %+v %v", a, ok)
+	}
+	if src := again.ResolveOne(ContainerRef{HostID: "local", Name: "web-1"}); src.Via != ViaManual || !src.Usable() {
+		t.Fatalf("source = %+v", src)
 	}
 }

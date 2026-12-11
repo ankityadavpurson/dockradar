@@ -193,6 +193,8 @@ func (s *session) request(ctx context.Context, typ string, req, out any, progres
 			switch env.Code {
 			case protocol.CodeReadOnly:
 				return agent.ErrReadOnly
+			case protocol.CodeUnsupported:
+				return fmt.Errorf("%w: %s", ErrUnsupported, env.Error)
 			}
 			return errors.New(env.Error)
 		}
@@ -231,6 +233,12 @@ func (s *session) Remove(ctx context.Context, req protocol.RemoveRequest) (proto
 func (s *session) ComposeRead(ctx context.Context, req protocol.ComposeReadRequest) (protocol.ComposeFile, error) {
 	var res protocol.ComposeFile
 	err := s.request(ctx, protocol.TypeComposeRead, req, &res, nil)
+	return res, err
+}
+
+func (s *session) ComposeCheck(ctx context.Context, req protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error) {
+	var res protocol.ComposeCheckResult
+	err := s.request(ctx, protocol.TypeComposeCheck, req, &res, nil)
 	return res, err
 }
 

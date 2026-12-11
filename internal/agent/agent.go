@@ -90,6 +90,11 @@ func (x *Executor) ComposeRead(ctx context.Context, req protocol.ComposeReadRequ
 	return x.Compose.Read(ctx, req.Name)
 }
 
+// ComposeCheck checks a stored compose file can run on this host.
+func (x *Executor) ComposeCheck(ctx context.Context, req protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error) {
+	return x.Compose.Check(ctx, req), nil
+}
+
 // ComposeUpdate runs a compose-based update.
 func (x *Executor) ComposeUpdate(ctx context.Context, req protocol.ComposeUpdateRequest, progress func(string)) (protocol.ComposeUpdateResult, error) {
 	if x.ReadOnly {

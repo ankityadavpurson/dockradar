@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
+import Alert from 'xedonium/Alert'
+import Button from 'xedonium/Button'
+import LinkIcon from 'xedonium/icons/Link'
 import RadioGroup from 'xedonium/RadioGroup'
 import Stack from 'xedonium/Stack'
 import HelperText from 'xedonium/HelperText'
 import ConfirmDialog from './ConfirmDialog'
 import { AUTO_UPDATE_LABELS } from './RowMenu'
+import { describeComposeSource } from '../api/client'
 
 /** Label of a mode choice with a line of explanation under it. */
 const choice = (title, hint) => (
@@ -15,12 +19,14 @@ const choice = (title, hint) => (
 
 /**
  * Turns a container's auto-update on or off. When it is off, asks how new
- * images should be applied (pull + recreate, or compose when the container
- * has a compose project); when it is on, asks to confirm turning it off.
+ * images should be applied: pull + recreate, or compose - which needs a
+ * usable compose file (its own, or a linked stack); without one the compose
+ * choice is disabled and onLinkCompose offers to link one. When it is on,
+ * asks to confirm turning it off.
  * onConfirm receives the new mode: 'pull' | 'compose' | 'off'.
  */
 export default function AutoUpdateDialog({
-  container: c, hasCompose = false, composeService, composeUnavailable = false, onConfirm, onCancel,
+  container: c, hasCompose = false, composeService, composeUnavailable = false, onConfirm, onCancel, onLinkCompose,
 }) {
   const enabled = !!c && c.auto_update && c.auto_update !== 'off'
   const composeOk = hasCompose && !composeUnavailable
@@ -46,19 +52,20 @@ Once disabled, new images are only reported - you update it yourself.`}
     )
   }
 
+  // Where a compose update would get its file from, or why it has none.
+  const src = c?.compose_source
+  const composeHint = composeUnavailable
+    ? 'Compose CLI not available in this deployment.'
+    : hasCompose
+      ? `docker compose pull + up -d${composeService ? ` for service ${composeService}` : ''}, using ${describeComposeSource(src) || 'its compose file'}.`
+      : src && src.status !== 'none'
+        ? `Not available: ${describeComposeSource(src)}.`
+        : 'Not available: no compose file is linked to this container.'
   const options = [
     { value: 'pull', label: choice(AUTO_UPDATE_LABELS.pull,
       'Pull the new image and recreate the container with its current configuration.') },
+    { value: 'compose', disabled: !composeOk, label: choice(AUTO_UPDATE_LABELS.compose, composeHint) },
   ]
-  if (hasCompose) {
-    options.push({
-      value: 'compose',
-      disabled: !composeOk,
-      label: choice(AUTO_UPDATE_LABELS.compose, composeUnavailable
-        ? 'Compose CLI not available in this deployment.'
-        : `docker compose pull + up -d${composeService ? ` for service ${composeService}` : ''}, the way the stack was deployed.`),
-    })
-  }
 
   return (
     <ConfirmDialog
@@ -71,6 +78,16 @@ Once disabled, new images are only reported - you update it yourself.`}
     >
       <Stack gap={2} className="mt-3">
         <RadioGroup name="auto-update-mode" value={mode} onChange={setMode} options={options} />
+        {!hasCompose && !composeUnavailable && onLinkCompose && (
+          <Alert tone="info">
+            <Stack gap={2} align="start">
+              <span>Link a compose file to update it through its compose project.</span>
+              <Button variant="secondary" onClick={() => onLinkCompose(c)}>
+                <LinkIcon className="h-3.5 w-3.5 shrink-0" />Link a compose file
+              </Button>
+            </Stack>
+          </Alert>
+        )}
       </Stack>
     </ConfirmDialog>
   )

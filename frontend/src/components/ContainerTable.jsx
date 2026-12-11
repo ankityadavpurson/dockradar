@@ -16,7 +16,7 @@ import BodyText from 'xedonium/BodyText'
 import HelperText from 'xedonium/HelperText'
 import StatusDot from './StatusDot'
 import ServerIcon from 'xedonium/icons/Server'
-import { containerKey } from '../api/client'
+import { composeServiceOf, composeUsable, containerKey } from '../api/client'
 
 const STATUS_CFG = {
   up_to_date:       { label: 'Up to date',       color: 'success'   },
@@ -129,7 +129,7 @@ export function HostLabel({ container: c, className = '' }) {
 
 /** Compact card used below the md breakpoint instead of the table row. */
 function ContainerCard({
-  c, isSel, refreshing, isUpdating, hasCompose, assoc, composeUnavailable, isBusy, showHost,
+  c, isSel, refreshing, isUpdating, hasCompose, composeUnavailable, isBusy, showHost,
   onToggleSelect, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onShowError,
   onScan, scanningKeys = new Set(), onToggleAutoUpdate,
 }) {
@@ -152,7 +152,7 @@ function ContainerCard({
         <AutoUpdateBadge mode={c.auto_update} />
         <Flex align="center" gap={2} className="ml-auto shrink-0">
           <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
-            composeService={assoc?.service_name || c.compose?.service} composeUnavailable={composeUnavailable}
+            composeService={composeServiceOf(c)} composeUnavailable={composeUnavailable}
             onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
             onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
             onScan={onScan} isScanning={scanningKeys.has(containerKey(c))}
@@ -243,7 +243,7 @@ export default function ContainerTable({
   scanning = false, updating = false, updatingKeys = new Set(), scanningKeys = new Set(),
   composeCli = true, showHost = false,
   onToggleSelect, onConfirmUpdate, onConfirmDelete,
-  associations = {}, onComposeUpdate, onShowDetails, onShowError, onScan, onToggleAutoUpdate,
+  onComposeUpdate, onShowDetails, onShowError, onScan, onToggleAutoUpdate,
 }) {
   // compose_cli is false when the deployment has no `docker compose` CLI
   // (e.g. an older container image). Treat undefined as available.
@@ -347,12 +347,10 @@ export default function ContainerTable({
     {
       key: '_actions', header: 'Actions', align: 'right', width: 72,
       render: c => {
-        const assoc = associations[containerKey(c)]
-        const hasCompose = !!assoc || !!c.compose
         return (
           <Flex align="center" justify="end" gap={2}>
-            <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
-              composeService={assoc?.service_name || c.compose?.service} composeUnavailable={composeUnavailable}
+            <RowMenu container={c} hasCompose={composeUsable(c)} isBusy={isBusy}
+              composeService={composeServiceOf(c)} composeUnavailable={composeUnavailable}
               onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
               onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
               onScan={onScan} isScanning={scanningKeys.has(containerKey(c))}
@@ -380,8 +378,7 @@ export default function ContainerTable({
           isSel={selected.has(c.id)}
           refreshing={scanning || scanningKeys.has(containerKey(c))}
           isUpdating={updatingKeys.has(containerKey(c))}
-          hasCompose={!!associations[containerKey(c)] || !!c.compose}
-          assoc={associations[containerKey(c)]}
+          hasCompose={composeUsable(c)}
           composeUnavailable={composeUnavailable}
           isBusy={isBusy}
           showHost={showHost}

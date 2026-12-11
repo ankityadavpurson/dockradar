@@ -31,6 +31,7 @@ type Backend interface {
 	Remove(ctx context.Context, req protocol.RemoveRequest) (protocol.RemoveResult, error)
 	ComposeRead(ctx context.Context, req protocol.ComposeReadRequest) (protocol.ComposeFile, error)
 	ComposeUpdate(ctx context.Context, req protocol.ComposeUpdateRequest, progress func(string)) (protocol.ComposeUpdateResult, error)
+	ComposeCheck(ctx context.Context, req protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error)
 }
 
 // Client keeps a remote agent connected to its hub.
@@ -370,6 +371,11 @@ func (c *Client) handle(ctx context.Context, k *conn, env protocol.Envelope) {
 		if decode(&req) {
 			c.Log.Info("compose update requested", "container", req.Name, "mode", req.Mode)
 			out, err = b.ComposeUpdate(ctx, req, progress)
+		}
+	case protocol.TypeComposeCheck:
+		var req protocol.ComposeCheckRequest
+		if decode(&req) {
+			out, err = b.ComposeCheck(ctx, req)
 		}
 	default:
 		_ = k.send(ctx, protocol.Envelope{ID: env.ID, Type: protocol.TypeResult,

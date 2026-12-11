@@ -50,6 +50,10 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
   // can't write it (permissions / read-only mount), block that upgrade.
   const cannotWrite = !!diff && diff.editable === false && diff.has_change
     && container.compose?.writable === false
+  // Stored stacks: the agent's preflight (missing .env / env_file, relative
+  // mounts without a project folder). It runs again before the update.
+  const check = diff?.check
+  const blocked = !!check && !check.ok
 
   const title = (
     <span className="block min-w-0 normal-case tracking-normal">
@@ -58,6 +62,7 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
         <span className="block truncate font-mono text-xs font-normal text-app-muted">
           {diff.filename} · service: {diff.service_name}
           {diff.mode === 'labels' && ' · via its own compose project'}
+          {diff.mode === 'stored' && (diff.via === 'auto' ? ' · stack matched automatically' : ' · linked stack')}
         </span>
       )}
     </span>
@@ -65,16 +70,18 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
 
   const footer = (
     <>
-      <span className={`flex-1 text-[13px] ${cannotWrite ? 'text-red-500' : 'text-app-muted'}`}>
+      <span className={`flex-1 text-[13px] ${cannotWrite || blocked ? 'text-red-500' : 'text-app-muted'}`}>
         {cannotWrite
           ? 'DockRadar can’t write this compose file - grant its user write access, or mount it read-write.'
+          : blocked
+            ? 'Fix the stack first (Compose stacks → Files it needs).'
           : diff?.has_change
             ? (diff.editable === false
                 ? 'The tag in the container’s own compose file will be updated (backup kept), then pull + up -d.'
                 : 'File will be saved, then compose pull + up -d will run.')
             : 'compose pull + up -d will run without file changes.'}
       </span>
-      <Button onClick={handleUpdate} disabled={loading || saving || !!error || cannotWrite}>
+      <Button onClick={handleUpdate} disabled={loading || saving || !!error || cannotWrite || blocked}>
         {saving ? 'Updating…' : 'Confirm & Update'}
       </Button>
       <Button variant="secondary" onClick={onCancel}>Cancel</Button>
@@ -88,6 +95,16 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
       {error && <Alert tone="danger"><span className="break-words">{error}</span></Alert>}
 
       {diff && !loading && (<>
+        {check && check.errors.length > 0 && (
+          <Alert tone="danger" title="This stack can't run on the host yet">
+            <Stack gap={1}>{check.errors.map((e, i) => <span key={i} className="break-words">{e}</span>)}</Stack>
+          </Alert>
+        )}
+        {check && check.warnings.length > 0 && (
+          <Alert tone="warning">
+            <Stack gap={1}>{check.warnings.map((w, i) => <span key={i} className="break-words">{w}</span>)}</Stack>
+          </Alert>
+        )}
         {/* Image change summary */}
         <Card title="Image change" padded={false} className="overflow-hidden">
           <Stack gap={2} className="p-3">

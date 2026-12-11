@@ -5,7 +5,7 @@ import Stack from 'xedonium/Stack'
 /**
  * Two linked selects: pick a stored compose file, then a service inside it.
  * `onChange(fileId, serviceName)` fires on either change (service resets to ''
- * when the file changes). Shared by the Compose Manager and the focused
+ * when the file changes). Shared by the Compose stacks page and the focused
  * per-container link dialog.
  */
 export default function ServicePicker({ composeFiles, labels = {}, selectedFileId, selectedService, onChange }) {

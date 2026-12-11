@@ -19,11 +19,14 @@ import Loader from 'xedonium/Loader'
 import LockIcon from 'xedonium/icons/Lock'
 import NetworkIcon from 'xedonium/icons/Network'
 import RefreshCwIcon from 'xedonium/icons/RefreshCw'
+import RotateCcwIcon from 'xedonium/icons/RotateCcw'
+import UnlinkIcon from 'xedonium/icons/Unlink'
 import TagsIcon from 'xedonium/icons/Tags'
 import TerminalIcon from 'xedonium/icons/Terminal'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
-import { api, registriesApi, registryHostOf } from '../api/client'
+import { api, composeApi, composeUsable, describeComposeSource, registriesApi, registryHostOf } from '../api/client'
+import ConfirmDialog from './ConfirmDialog'
 import { isAuthError } from './ErrorDetailDialog'
 import BodyText from 'xedonium/BodyText'
 
@@ -60,8 +63,8 @@ function formatPorts(ports) {
 const shortDigest = d => (d ? d.replace('sha256:', '').slice(0, 12) : null)
 
 export default function ContainerDetailDrawer({
-  name, hostId, hostName, onClose, container, association, composeCli, isBusy,
-  onDirectUpdate, onComposeUpdate, onLinkCompose, onEditCompose, onAddCredentials,
+  name, hostId, hostName, onClose, container, composeCli, isBusy,
+  onDirectUpdate, onComposeUpdate, onLinkCompose, onEditCompose, onComposeChanged, onAddCredentials,
   onScan, isScanning = false,
 }) {
   const [data, setData] = useState(null)
@@ -79,12 +82,25 @@ export default function ContainerDetailDrawer({
     registriesApi.list().then(r => setRegistries(r.registries)).catch(() => setRegistries([]))
   }, [name])
 
-  // Action availability - driven by the list container (label compose +
-  // update_status) and the stored association, not the details fetch.
+  // Action availability - driven by the list container (its resolved
+  // compose_source + update_status), not the details fetch.
   const updateAvailable = container?.update_status === 'update_available'
-  const hasCompose = !!association || !!container?.compose
+  const hasCompose = composeUsable(container)
   const composeUnavailable = composeCli === false
-  const isLinked = !!association
+  const src = container?.compose_source
+  const [composeBusy, setComposeBusy] = useState(false)
+  const [composeError, setComposeError] = useState(null)
+  const [confirmCompose, setConfirmCompose] = useState(null)  // { title, message, label, fn } waiting on a yes
+
+  async function composeAction(fn) {
+    setComposeBusy(true)
+    setComposeError(null)
+    try {
+      await fn({ name, host_id: hostId })
+      if (onComposeChanged) await onComposeChanged()
+    } catch (e) { setComposeError(e.message) }
+    finally { setComposeBusy(false) }
+  }
 
   useEffect(() => {
     setData(null); setError(null)
@@ -174,35 +190,75 @@ export default function ContainerDetailDrawer({
         <KV k="workdir" v={data.working_dir} />
       </>),
     }),
-    data.compose
-      ? section('compose', <FileCode2Icon {...ICON} />, 'Compose', {
-        preview: `${data.compose.filename} / ${data.compose.service_name}`,
-        content: (<>
-          <KV k="file" v={data.compose.filename} />
-          <KV k="service" v={data.compose.service_name} />
-          {isLinked && onEditCompose && (
-            <Stack gap={0} align="start" className="mt-2">
-              <Button variant="secondary"
-                onClick={onEditCompose} tooltip="Edit the linked compose file">
-                <EditIcon className="h-3.5 w-3.5 shrink-0" />
-                Edit compose file
-              </Button>
-            </Stack>
+    section('compose', <FileCode2Icon {...ICON} />, 'Compose', {
+      preview: describeComposeSource(src) || 'no compose file',
+      content: (<>
+        {src?.mode === 'stored' && (<>
+          <KV k="stack" v={src.label} />
+          <KV k="service" v={src.service} />
+          <KV k="linked" v={src.via === 'manual' ? 'by hand' : 'automatically (same project)'} />
+        </>)}
+        {src?.mode === 'labels' && (<>
+          <KV k="file" v="its own compose file" />
+          <KV k="project" v={src.project} />
+          <KV k="service" v={src.service} />
+          {src.candidates?.length > 0 && (
+            <HelperText>
+              Also matches stack {src.candidates.map(c => c.label).join(', ')} - link it to use the stack instead.
+            </HelperText>
           )}
-        </>),
-      })
-      : section('compose', <FileCode2Icon {...ICON} />, 'Compose', {
-        preview: 'no compose file linked',
-        content: onLinkCompose && (
-          <Stack gap={0} align="start">
-            <Button variant="secondary"
-              onClick={onLinkCompose} tooltip="Link this container to a compose file">
-              <LinkIcon className="h-3.5 w-3.5 shrink-0" />
-              Link compose file
+        </>)}
+        {src && !src.mode && describeComposeSource(src) && (
+          <Alert tone={src.status === 'excluded' ? 'info' : 'warning'}>
+            <span className="break-words">Compose: {describeComposeSource(src)}.</span>
+          </Alert>
+        )}
+        {composeError && <Alert tone="danger"><span className="break-words">{composeError}</span></Alert>}
+        <Flex wrap gap={2} className="mt-2">
+          {src?.file_id && src.status !== 'excluded' && onEditCompose && (
+            <Button variant="secondary" onClick={onEditCompose} tooltip="Edit the stack's compose file">
+              <EditIcon className="h-3.5 w-3.5 shrink-0" />Edit compose file
             </Button>
-          </Stack>
-        ),
-      }),
+          )}
+          {onLinkCompose && (!src || src.status !== 'ok' || src.mode === 'labels') && src?.status !== 'excluded' && (
+            <Button variant="secondary" onClick={onLinkCompose}
+              tooltip={src?.mode === 'labels' ? 'Update it from an uploaded stack instead' : 'Link this container to a compose stack'}>
+              <LinkIcon className="h-3.5 w-3.5 shrink-0" />
+              {src?.status === 'conflict' || src?.status === 'service_missing' ? 'Pick the stack' : 'Link compose file'}
+            </Button>
+          )}
+          {src?.via === 'manual' && container?.compose?.reachable && (
+            <Button variant="secondary" disabled={composeBusy} onClick={() => setConfirmCompose({
+                title: `Use ${name}'s own compose file?`,
+                message: `The link to ${src.label} is removed, and compose updates run against the container's own compose file.`,
+                label: 'Remove link', fn: composeApi.resetLink,
+              })}
+              tooltip="Drop the link and update from its own compose file">
+              <RotateCcwIcon className="h-3.5 w-3.5 shrink-0" />Use its own file
+            </Button>
+          )}
+          {src?.mode === 'stored' && (
+            <Button variant="secondary" disabled={composeBusy} onClick={() => setConfirmCompose({
+                title: `Unlink ${name}?`,
+                message: (src.via === 'auto'
+                  ? `It won't be linked to ${src.label} automatically any more.`
+                  : `It will no longer be updated from ${src.label}.`) +
+                  '\nCompose updates then use its own compose file if DockRadar can read it; otherwise it has none.',
+                label: 'Unlink', fn: composeApi.disassociate,
+              })}
+              tooltip={src.via === 'auto' ? "Don't link it to this stack automatically" : 'Remove the link'}>
+              <UnlinkIcon className="h-3.5 w-3.5 shrink-0" />Unlink
+            </Button>
+          )}
+          {src?.status === 'excluded' && (
+            <Button variant="secondary" disabled={composeBusy} onClick={() => composeAction(composeApi.resetLink)}
+              tooltip="Let it be matched to its stack automatically again">
+              <RotateCcwIcon className="h-3.5 w-3.5 shrink-0" />Allow automatic linking
+            </Button>
+          )}
+        </Flex>
+      </>),
+    }),
     section('image', <BoxIcon {...ICON} />, 'Image', {
       preview: shortDigest(data.local_digest) || data.tag,
       content: (<>
@@ -359,6 +415,10 @@ export default function ContainerDetailDrawer({
           )}
         </Stack>
       </Stack>
+      <ConfirmDialog open={!!confirmCompose} title={confirmCompose?.title} message={confirmCompose?.message}
+        confirmLabel={confirmCompose?.label} danger
+        onConfirm={() => { const { fn } = confirmCompose; setConfirmCompose(null); composeAction(fn) }}
+        onCancel={() => setConfirmCompose(null)} />
     </Drawer>
   )
 }

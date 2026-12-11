@@ -49,6 +49,10 @@ func (localAgent) Remove(context.Context, protocol.RemoveRequest) (protocol.Remo
 func (localAgent) ComposeRead(context.Context, protocol.ComposeReadRequest) (protocol.ComposeFile, error) {
 	return protocol.ComposeFile{}, nil
 }
+func (localAgent) ComposeCheck(context.Context, protocol.ComposeCheckRequest) (protocol.ComposeCheckResult, error) {
+	return protocol.ComposeCheckResult{OK: true}, nil
+}
+
 func (localAgent) ComposeUpdate(context.Context, protocol.ComposeUpdateRequest, func(string)) (protocol.ComposeUpdateResult, error) {
 	return protocol.ComposeUpdateResult{}, nil
 }

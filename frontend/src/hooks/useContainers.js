@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, associationKey, composeApi, containerKey, hostsApi, registriesApi, registryHostOf } from '../api/client'
+import { api, composeApi, containerKey, hostsApi, registriesApi, registryHostOf } from '../api/client'
 
 /**
  * Central data hook.
@@ -25,8 +25,6 @@ export function useContainers() {
   // Whether the Progress Log should be shown. Only user-initiated scans/updates
   // open it - a scan detected on page load (e.g. the startup scan) does not.
   const [logVisible, setLogVisible] = useState(false)
-  // compose associations: { containerKey -> { file_id, service_name, filename, host_id } }
-  const [associations, setAssociations]   = useState({})
   const pollRef                        = useRef(null)
   // Health refreshes in flight: the 30 s timer skips a tick while one is
   // still waiting, so a slow network doesn't pile up requests.
@@ -76,16 +74,6 @@ export function useContainers() {
   }, [])
 
 
-  // ── Fetch compose associations ────────────────────────────────────────────
-  const fetchAssociations = useCallback(async () => {
-    try {
-      const list = await composeApi.associations()
-      const map = {}
-      for (const a of list) map[associationKey(a)] = a
-      setAssociations(map)
-    } catch { /* ignore */ }
-  }, [])
-
   // ── Poll scan status while busy ───────────────────────────────────────────
   const startPolling = useCallback(() => {
     if (pollRef.current) return
@@ -112,7 +100,7 @@ export function useContainers() {
   // ── Initial load ──────────────────────────────────────────────────────────
   useEffect(() => {
     ;(async () => {
-      await Promise.all([fetchHealth(), fetchContainers(), fetchAssociations()])
+      await Promise.all([fetchHealth(), fetchContainers()])
       // Reflect an already-running backend scan (e.g. the scan DockRadar kicks
       // off on startup) so the UI shows it as busy instead of idle.
       try {
@@ -133,7 +121,7 @@ export function useContainers() {
       timers.forEach(clearTimeout)
       timers.clear()
     }
-  }, [fetchHealth, fetchContainers, fetchAssociations, startPolling])
+  }, [fetchHealth, fetchContainers, startPolling])
 
   // ── Actions ───────────────────────────────────────────────────────────────
   const triggerScan = useCallback(async () => {
@@ -366,8 +354,6 @@ export function useContainers() {
     fetchContainers,
     fetchHealth,
     notify,
-    associations,
-    fetchAssociations,
     composeUpdateOne,
   }
 }

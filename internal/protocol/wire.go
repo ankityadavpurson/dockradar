@@ -39,6 +39,7 @@ const (
 	TypeRemove        = "container.remove"
 	TypeComposeRead   = "compose.read"
 	TypeComposeUpdate = "compose.update"
+	TypeComposeCheck  = "compose.check"
 
 	TypeResult    = "result"
 	TypeProgress  = "progress"  // agent → hub, Payload is a JSON string

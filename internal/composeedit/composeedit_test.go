@@ -121,3 +121,93 @@ func TestValidateAndServices(t *testing.T) {
 		t.Fatalf("bad yaml: %v", err)
 	}
 }
+
+func TestServiceContainerName(t *testing.T) {
+	c := "services:\n  web:\n    image: nginx\n    container_name: my-web\n  db:\n    image: pg\n"
+	if got := ServiceContainerName(c, "web"); got != "my-web" {
+		t.Fatalf("web = %q", got)
+	}
+	if got := ServiceContainerName(c, "db"); got != "" {
+		t.Fatalf("db = %q", got)
+	}
+}
+
+func TestReferences(t *testing.T) {
+	c := `include:
+  - ./base.yml
+  - path: [./a.yml, ./b.yml]
+services:
+  web:
+    image: nginx:${TAG:-1.25}
+    command: echo $$HOME
+    env_file:
+      - web.env
+      - path: ./optional.env
+        required: false
+    volumes:
+      - ./html:/usr/share/nginx/html:ro
+      - /etc/ssl:/etc/ssl
+      - named:/data
+      - /anonymous
+      - type: bind
+        source: ./conf
+        target: /conf
+      - type: volume
+        source: vol
+        target: /v
+  api:
+    extends:
+      file: common.yml
+      service: base
+    env_file: api.env
+configs:
+  app:
+    file: ./app.conf
+secrets:
+  token:
+    file: /run/token
+`
+	got := References(c)
+	want := []Reference{
+		{Kind: RefDotEnv, Path: ".env", Optional: true},
+		{Kind: RefInclude, Path: "./base.yml"},
+		{Kind: RefInclude, Path: "./a.yml"},
+		{Kind: RefInclude, Path: "./b.yml"},
+		{Kind: RefEnvFile, Path: "web.env", Service: "web"},
+		{Kind: RefEnvFile, Path: "./optional.env", Service: "web", Optional: true},
+		{Kind: RefBindMount, Path: "./html", Service: "web"},
+		{Kind: RefBindMount, Path: "/etc/ssl", Service: "web"},
+		{Kind: RefBindMount, Path: "./conf", Service: "web"},
+		{Kind: RefEnvFile, Path: "api.env", Service: "api"},
+		{Kind: RefExtends, Path: "common.yml", Service: "api"},
+		{Kind: RefConfig, Path: "./app.conf"},
+		{Kind: RefSecret, Path: "/run/token"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d refs: %+v", len(got), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("ref %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if v := Variables(c); len(v) != 1 || v[0] != "TAG" {
+		t.Fatalf("variables = %v ($$ is an escape)", v)
+	}
+	if !got[4].IsRelative() || got[7].IsRelative() || IsRelativePath(`C:\data`) || IsRelativePath("~/x") {
+		t.Fatal("IsRelative")
+	}
+}
+
+func TestCleanRelPath(t *testing.T) {
+	for in, want := range map[string]string{".env": ".env", `conf\app.env`: "conf/app.env", "./a/../b.env": "b.env"} {
+		if got, err := CleanRelPath(in); err != nil || got != want {
+			t.Errorf("%q = %q %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", ".", "/etc/passwd", "../x", "a/../../x", `C:\x`, "~/x", StoredFileName} {
+		if _, err := CleanRelPath(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

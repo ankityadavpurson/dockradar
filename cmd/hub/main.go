@@ -212,6 +212,7 @@ func run() error {
 		return fmt.Errorf("loading registry credentials: %w", err)
 	}
 	cs := composestore.New(db, log)
+	cs.UseSecrets(box)
 	if err := cs.Load(ctx); err != nil {
 		return fmt.Errorf("loading compose files: %w", err)
 	}
