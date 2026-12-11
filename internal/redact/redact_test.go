@@ -11,12 +11,12 @@ func TestString(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"DB_PASSWORD=hunter22 started", "DB_PASSWORD=[*****] started"},
 		{`{"password": "s3cr3t!", "user": "bob"}`, `{"password": "[*****]", "user": "bob"}`},
-		{"api_key: abcdef123456", "api_key: [*****]"},
+		{"api_key: abcdef123456", "api_key: [*****]"}, // gitleaks:allow (fake test secret)
 		{"connecting to postgres://app:pa55word@db:5432/app", "connecting to postgres://app:[*****]@db:5432/app"},
 		{"Authorization: Bearer abc123def456ghi", "Authorization: Bearer [*****]"},
 		{"token ghp_abcdefghijklmnopqrstuvwxyz0123456789 used", "token [*****] used"},
-		{"key AKIAABCDEFGHIJKLMNOP", "key [*****]"},
-		{"jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", "jwt [*****]"},
+		{"key AKIAABCDEFGHIJKLMNOP", "key [*****]"},                                                                         // gitleaks:allow (fake test secret)
+		{"jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", "jwt [*****]"}, // gitleaks:allow (fake test secret)
 		{"agent --hub-url https://hub --token 'tok_abc123' --hub-key AAAAC3Nz", "agent --hub-url https://hub --token [*****] --hub-key [*****]"},
 		{"docker login --password s3cr3tpw ghcr.io", "docker login --password [*****] ghcr.io"},
 		{"-----BEGIN RSA PRIVATE KEY-----MIIEowIBAAKCAQEA", "[*****]"},

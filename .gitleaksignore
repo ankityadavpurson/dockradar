@@ -1,0 +1,6 @@
+# Fake secrets in test fixtures, from the commit before they were marked
+# with inline gitleaks:allow comments. Format: commit:file:rule:line
+a725d8cf0a51495a5145c45dba1c9b5e499dd909:internal/hub/api/api_test.go:generic-api-key:165
+a725d8cf0a51495a5145c45dba1c9b5e499dd909:internal/redact/redact_test.go:generic-api-key:14
+a725d8cf0a51495a5145c45dba1c9b5e499dd909:internal/redact/redact_test.go:aws-access-token:18
+a725d8cf0a51495a5145c45dba1c9b5e499dd909:internal/redact/redact_test.go:jwt:19

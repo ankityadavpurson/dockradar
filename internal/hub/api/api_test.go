@@ -162,7 +162,7 @@ func (f *fakeAgent) StreamLogs(_ context.Context, req protocol.LogsRequest, onLi
 	if onLine != nil {
 		onLine("2026-12-11T10:00:00Z started " + req.Name)
 		onLine("2026-12-11T10:00:01Z listening on :80")
-		onLine("2026-12-11T10:00:02Z db postgres://app:hunter22@db/app api_key=abcd1234efgh")
+		onLine("2026-12-11T10:00:02Z db postgres://app:hunter22@db/app api_key=abcd1234efgh") // gitleaks:allow (fake test secret)
 	}
 	return nil
 }
