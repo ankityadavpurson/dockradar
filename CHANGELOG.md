@@ -9,6 +9,15 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.3.0] - 2026-12-11
+
+### Added
+- live container logs drawer and 1px focus styling
+- compose stacks with automatic linking, project folders and preflight checks
+
+### Changed
+- gofmt internal/protocol/wire.go
+
 ## [14.2.0] - 2026-12-11
 
 ### Added
@@ -469,7 +478,8 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...HEAD
+[14.3.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...v14.3.0
 [14.2.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.1.0...v14.2.0
 [14.1.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.1...v14.1.0
 [14.0.1]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.0...v14.0.1
