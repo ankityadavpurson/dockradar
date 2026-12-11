@@ -19,6 +19,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/ankityadavpurson/dockradar/internal/hub/agents"
 	"github.com/ankityadavpurson/dockradar/internal/hub/composestore"
 	"github.com/ankityadavpurson/dockradar/internal/hub/core"
@@ -153,6 +155,14 @@ func (f *fakeAgent) ComposeCheck(_ context.Context, req protocol.ComposeCheckReq
 	f.mu.Unlock()
 	return protocol.ComposeCheckResult{OK: true, ProjectDir: req.ProjectDir, Items: []protocol.ComposeCheckItem{},
 		Errors: []string{}, Warnings: []string{}}, nil
+}
+
+func (f *fakeAgent) StreamLogs(_ context.Context, req protocol.LogsRequest, onLine func(string)) error {
+	if onLine != nil {
+		onLine("2026-12-11T10:00:00Z started " + req.Name)
+		onLine("2026-12-11T10:00:01Z listening on :80")
+	}
+	return nil
 }
 
 func (f *fakeAgent) gotUpdates() []protocol.UpdateRequest {
@@ -419,6 +429,9 @@ func TestScanFlow(t *testing.T) {
 	if w := h.containers()["web"]; w["tag"] != "1.27" || w["update_status"] != "up_to_date" || w["digest_verified"] != true {
 		t.Fatalf("after update: %v", w)
 	}
+	if prog := h.do("GET", "/api/scan/status", nil).obj(t)["progress"].([]any); len(prog) == 0 || !strings.Contains(prog[0].(string), "Starting update: web") {
+		t.Fatalf("progress after single update = %v", prog)
+	}
 
 	// Results survive a restart of the core.
 	c2 := h.do("GET", "/api/containers/cache", nil).obj(t)
@@ -445,9 +458,8 @@ func TestBulkUpdates(t *testing.T) {
 	}
 	h.core.Wait()
 	prog := h.do("GET", "/api/scan/status", nil).obj(t)["progress"].([]any)
-	// The follow-up rescan clears the log; the update lines are gone but the
-	// container is updated.
-	if prog[len(prog)-1] != "✅ Scan complete - 3 containers, 1 update(s) available." {
+	// The follow-up rescan preserves the update lines and appends the rescan lines.
+	if len(prog) < 2 || !strings.Contains(prog[0].(string), "Starting update 1/1: cache") || prog[len(prog)-1] != "✅ Scan complete - 3 containers, 1 update(s) available." {
 		t.Fatalf("progress after update = %q", prog)
 	}
 	if c := h.containers()["cache"]; c["update_status"] != "up_to_date" {
@@ -508,6 +520,54 @@ func TestDetailsAndRemove(t *testing.T) {
 		t.Fatal("removed container still listed")
 	}
 	wantDetail(t, h.do("DELETE", "/api/containers/cache", nil), 404, "Container 'cache' not found.")
+}
+
+func TestContainerLogs(t *testing.T) {
+	h := newHub(t, nil, nil)
+	wantDetail(t, h.do("GET", "/api/containers/nope/logs", nil), 404, "Container 'nope' not found.")
+	r := h.do("GET", "/api/containers/web/logs?tail=50&follow=0", nil)
+	if r.status != 200 {
+		t.Fatalf("logs status = %d %s", r.status, r.body)
+	}
+	if !strings.Contains(string(r.body), `data: "2026-12-11T10:00:00Z started web"`) || !strings.Contains(string(r.body), "event: done") {
+		t.Fatalf("logs body = %q", string(r.body))
+	}
+
+	// JSON polling mode
+	jr := h.do("GET", "/api/containers/web/logs?tail=50&follow=0&format=json", nil).obj(t)
+	lines, _ := jr["lines"].([]any)
+	if len(lines) != 2 || lines[0] != "2026-12-11T10:00:00Z started web" {
+		t.Fatalf("json logs = %v", jr)
+	}
+
+	// WebSocket live mode
+	wsURL := "ws" + strings.TrimPrefix(h.srv.URL, "http") + "/api/containers/web/logs/ws?tail=50"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.CloseNow()
+	var got []string
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			break
+		}
+		var msg map[string]any
+		if err := json.Unmarshal(data, &msg); err != nil {
+			t.Fatalf("ws msg unmarshal: %v", err)
+		}
+		if msg["type"] == "line" {
+			got = append(got, msg["line"].(string))
+		} else if msg["type"] == "done" {
+			break
+		}
+	}
+	if len(got) != 2 || got[0] != "2026-12-11T10:00:00Z started web" {
+		t.Fatalf("ws lines = %v", got)
+	}
 }
 
 func uploadBody(t *testing.T, name, content string) ([]byte, string) {

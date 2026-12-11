@@ -618,6 +618,35 @@ func (c *Core) Details(ctx context.Context, name, hostID string) (map[string]any
 	}, nil
 }
 
+// StreamLogs streams a container's live log lines from its host agent.
+// onReady is called once the container and agent are resolved, before any line.
+func (c *Core) StreamLogs(ctx context.Context, name, hostID string, tail int, follow bool, onReady func(), onLine func(string)) error {
+	ct, err := c.findFresh(ctx, name, hostID)
+	if err != nil {
+		return err
+	}
+	a, aerr := c.Hosts.Agent(ct.HostID)
+	if aerr != nil {
+		return agentErr(aerr)
+	}
+	if tail <= 0 {
+		tail = 200
+	}
+	if tail > 2000 {
+		tail = 2000
+	}
+	if onReady != nil {
+		onReady()
+	}
+	if err := a.StreamLogs(ctx, protocol.LogsRequest{Name: ct.Name, Tail: tail, Follow: follow}, onLine); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return agentErr(err)
+	}
+	return nil
+}
+
 // ── progress & busy flags ───────────────────────────────────────────────────
 
 func (c *Core) say(msg string) {

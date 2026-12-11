@@ -46,6 +46,9 @@ func (localAgent) Update(context.Context, protocol.UpdateRequest, func(string)) 
 func (localAgent) Remove(context.Context, protocol.RemoveRequest) (protocol.RemoveResult, error) {
 	return protocol.RemoveResult{}, nil
 }
+func (localAgent) StreamLogs(context.Context, protocol.LogsRequest, func(string)) error {
+	return nil
+}
 func (localAgent) ComposeRead(context.Context, protocol.ComposeReadRequest) (protocol.ComposeFile, error) {
 	return protocol.ComposeFile{}, nil
 }

@@ -37,10 +37,12 @@ const (
 	TypeInventoryGet  = "inventory.get"
 	TypeUpdate        = "container.update"
 	TypeRemove        = "container.remove"
+	TypeLogs          = "container.logs"
 	TypeComposeRead   = "compose.read"
 	TypeComposeUpdate = "compose.update"
 	TypeComposeCheck  = "compose.check"
 
+	TypeCancel    = "cancel"    // hub → agent, cancels an in-flight request by ID
 	TypeResult    = "result"
 	TypeProgress  = "progress"  // agent → hub, Payload is a JSON string
 	TypeInventory = "inventory" // agent → hub event, Payload is an Inventory

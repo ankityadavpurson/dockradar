@@ -10,6 +10,7 @@ import Stack from 'xedonium/Stack'
 import { composeApi } from '../api/client'
 import DiffView from './DiffView'
 import Modal from './Modal'
+import { EDITOR_CARD } from './compact'
 import HelperText from 'xedonium/HelperText'
 
 // Fetches the compose diff from the server, shows the current vs proposed image,
@@ -134,7 +135,7 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
         {/* Compose file diff / editor (editable = uploaded copy) or read-only view (label mode) */}
         <Card
           padded={false}
-          className="overflow-hidden"
+          className={`overflow-hidden ${EDITOR_CARD}`}
           title={diff.editable === false
             ? (diff.has_change ? 'File change (applied on confirm)' : 'Compose file (read-only)')
             : showFull ? 'Compose file (editable)' : 'File changes'}

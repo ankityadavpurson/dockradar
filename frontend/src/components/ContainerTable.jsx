@@ -130,7 +130,7 @@ export function HostLabel({ container: c, className = '' }) {
 /** Compact card used below the md breakpoint instead of the table row. */
 function ContainerCard({
   c, isSel, refreshing, isUpdating, hasCompose, composeUnavailable, isBusy, showHost,
-  onToggleSelect, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onShowError,
+  onToggleSelect, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onShowLogs, onShowError,
   onScan, scanningKeys = new Set(), onToggleAutoUpdate,
 }) {
   const dot = DOCKER_DOT[c.status] ?? DEFAULT_DOT
@@ -154,7 +154,7 @@ function ContainerCard({
           <RowMenu container={c} hasCompose={hasCompose} isBusy={isBusy}
             composeService={composeServiceOf(c)} composeUnavailable={composeUnavailable}
             onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
-            onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
+            onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails} onShowLogs={onShowLogs}
             onScan={onScan} isScanning={scanningKeys.has(containerKey(c))}
             onToggleAutoUpdate={onToggleAutoUpdate} />
         </Flex>
@@ -243,7 +243,7 @@ export default function ContainerTable({
   scanning = false, updating = false, updatingKeys = new Set(), scanningKeys = new Set(),
   composeCli = true, showHost = false,
   onToggleSelect, onConfirmUpdate, onConfirmDelete,
-  onComposeUpdate, onShowDetails, onShowError, onScan, onToggleAutoUpdate,
+  onComposeUpdate, onShowDetails, onShowLogs, onShowError, onScan, onToggleAutoUpdate,
 }) {
   // compose_cli is false when the deployment has no `docker compose` CLI
   // (e.g. an older container image). Treat undefined as available.
@@ -352,7 +352,7 @@ export default function ContainerTable({
             <RowMenu container={c} hasCompose={composeUsable(c)} isBusy={isBusy}
               composeService={composeServiceOf(c)} composeUnavailable={composeUnavailable}
               onConfirmUpdate={onConfirmUpdate} onComposeUpdate={onComposeUpdate}
-              onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails}
+              onConfirmDelete={onConfirmDelete} onShowDetails={onShowDetails} onShowLogs={onShowLogs}
               onScan={onScan} isScanning={scanningKeys.has(containerKey(c))}
             onToggleAutoUpdate={onToggleAutoUpdate} />
           </Flex>
@@ -387,6 +387,7 @@ export default function ContainerTable({
           onComposeUpdate={onComposeUpdate}
           onConfirmDelete={onConfirmDelete}
           onShowDetails={onShowDetails}
+          onShowLogs={onShowLogs}
           onScan={onScan}
           onToggleAutoUpdate={onToggleAutoUpdate}
           scanningKeys={scanningKeys}

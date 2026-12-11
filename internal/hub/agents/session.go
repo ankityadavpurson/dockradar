@@ -204,6 +204,7 @@ func (s *session) request(ctx context.Context, typ string, req, out any, progres
 		return nil
 	case <-ctx.Done():
 		forget()
+		go func() { _ = s.send(context.Background(), protocol.Envelope{ID: id, Type: protocol.TypeCancel}) }()
 		return ctx.Err()
 	}
 }
@@ -228,6 +229,10 @@ func (s *session) Remove(ctx context.Context, req protocol.RemoveRequest) (proto
 	var res protocol.RemoveResult
 	err := s.request(ctx, protocol.TypeRemove, req, &res, nil)
 	return res, err
+}
+
+func (s *session) StreamLogs(ctx context.Context, req protocol.LogsRequest, onLine func(string)) error {
+	return s.request(ctx, protocol.TypeLogs, req, nil, onLine)
 }
 
 func (s *session) ComposeRead(ctx context.Context, req protocol.ComposeReadRequest) (protocol.ComposeFile, error) {

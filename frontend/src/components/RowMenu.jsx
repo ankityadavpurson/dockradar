@@ -8,7 +8,7 @@ export const AUTO_UPDATE_LABELS = {
   compose: 'Via compose',
 }
 
-const RowMenu = ({ container: c, hasCompose, composeService, composeUnavailable, isBusy, isScanning, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onScan, onToggleAutoUpdate }) => {
+const RowMenu = ({ container: c, hasCompose, composeService, composeUnavailable, isBusy, isScanning, onConfirmUpdate, onComposeUpdate, onConfirmDelete, onShowDetails, onShowLogs, onScan, onToggleAutoUpdate }) => {
   const outdated = c.update_status === 'update_available'
   // An offline host's agent can't act; only the details stay available.
   const offline = c.host_online === false
@@ -31,6 +31,12 @@ const RowMenu = ({ container: c, hasCompose, composeService, composeUnavailable,
 
   const items = [
     { key: 'details', label: 'View details', onClick: () => onShowDetails && onShowDetails(c) },
+    onShowLogs && {
+      key: 'logs',
+      label: 'View live log',
+      disabled: offline,
+      onClick: () => onShowLogs(c),
+    },
     onScan && {
       key: 'scan',
       label: isScanning ? 'Scanning…' : 'Scan image',

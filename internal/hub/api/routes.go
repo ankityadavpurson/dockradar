@@ -1,14 +1,19 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/coder/websocket"
 
 	"github.com/ankityadavpurson/dockradar/internal/composeedit"
 	"github.com/ankityadavpurson/dockradar/internal/hub/composestore"
@@ -42,6 +47,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /api/containers/{name}", s.getContainer)
 	h("DELETE /api/containers/{name}", s.deleteContainer)
 	h("GET /api/containers/{name}/details", s.containerDetails)
+	h("GET /api/containers/{name}/logs", s.containerLogs)
+	h("GET /api/containers/{name}/logs/ws", s.containerLogsWS)
 	h("POST /api/containers/{name}/scan", s.scanContainer)
 	h("POST /api/containers/{name}/update", s.updateContainer)
 	h("GET /api/containers/{name}/compose-diff", s.composeDiff)
@@ -252,6 +259,104 @@ func (s *Server) containerDetails(w http.ResponseWriter, r *http.Request) {
 func (s *Server) scanContainer(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Core.ScanOne(r.Context(), r.PathValue("name"), hostParam(r))
 	s.result(w, v, err)
+}
+
+func (s *Server) containerLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tail := 200
+	if raw := q.Get("tail"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			tail = n
+		}
+	}
+	if q.Get("format") == "json" {
+		lines := []string{}
+		err := s.Core.StreamLogs(r.Context(), r.PathValue("name"), hostParam(r), tail, false, nil, func(line string) {
+			lines = append(lines, line)
+		})
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+		return
+	}
+	follow := q.Get("follow") != "0" && q.Get("follow") != "false"
+	flusher, _ := w.(http.Flusher)
+	started := false
+	err := s.Core.StreamLogs(r.Context(), r.PathValue("name"), hostParam(r), tail, follow, func() {
+		started = true
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}, func(line string) {
+		b, _ := json.Marshal(line)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	})
+	if err != nil {
+		if !started {
+			s.fail(w, err)
+			return
+		}
+		if r.Context().Err() == nil {
+			b, _ := json.Marshal(err.Error())
+			_, _ = fmt.Fprintf(w, "event: log_error\ndata: %s\n\n", b)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return
+	}
+	if started {
+		_, _ = io.WriteString(w, "event: done\ndata: {}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) containerLogsWS(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tail := 200
+	if raw := q.Get("tail"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			tail = n
+		}
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+
+	ctx := conn.CloseRead(r.Context())
+	writeMsg := func(msg map[string]any) {
+		data, _ := json.Marshal(msg)
+		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_ = conn.Write(wctx, websocket.MessageText, data)
+	}
+	err = s.Core.StreamLogs(ctx, r.PathValue("name"), hostParam(r), tail, true, nil, func(line string) {
+		writeMsg(map[string]any{"type": "line", "line": line})
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		writeMsg(map[string]any{"type": "error", "error": err.Error()})
+	} else {
+		writeMsg(map[string]any{"type": "done"})
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
 
 func (s *Server) updateContainer(w http.ResponseWriter, r *http.Request) {

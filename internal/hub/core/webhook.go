@@ -114,7 +114,7 @@ func (c *Core) TriggerImage(ctx context.Context, repo, tag string, wait bool) (T
 	results := c.doUpdates(targets, hosts, opts)
 	c.bg(func() {
 		if c.beginScan() {
-			c.runScan()
+			c.runRescan()
 		}
 	})
 	ok := true

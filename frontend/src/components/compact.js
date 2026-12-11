@@ -15,5 +15,9 @@ export const ICON = 'h-3.5 w-3.5 shrink-0'
  *  ring, so focus shows as the border turning bright (still 1 px). */
 export const INPUT = '!h-8 !text-[13px] focus:!ring-0'
 
+/** Card that wraps a borderless editor TextArea: the card's own 1 px border
+ *  turns bright while the editor has focus (index.css removes the editor's ring). */
+export const EDITOR_CARD = 'has-[textarea:focus]:!border-app-strong'
+
 /** Vertical divider between toolbar groups (hidden on phones). */
 export const SEP = 'mx-1 hidden !h-4 shrink-0 !self-center sm:block'

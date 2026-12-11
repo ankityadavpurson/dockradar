@@ -81,9 +81,15 @@ func (c *Core) UpdateOne(ctx context.Context, name, hostID string) (UpdateResult
 	}
 	defer c.endUpdate(ct.HostID)
 
+	c.clearProgress()
+	prefix := c.label(ct.HostName, ct.Name)
+	c.say(prefix + fmt.Sprintf("Starting update: %s", ct.Name))
+
 	a, err := c.Hosts.Agent(ct.HostID)
 	if err != nil {
-		return UpdateResultOut{}, agentErr(err)
+		ae := agentErr(err)
+		c.say(prefix + "✗ " + ae.Error())
+		return UpdateResultOut{}, ae
 	}
 	if ch, ok := c.checkOf(ct); !ct.pinnedByDigest() && (!ok || ch.latest == "" || ch.latest == "unknown") {
 		c.checkImage(ctx, ct.key())
@@ -92,13 +98,22 @@ func (c *Core) UpdateOne(ctx context.Context, name, hostID string) (UpdateResult
 	res, err := a.Update(ctx, protocol.UpdateRequest{Name: ct.Name, Repository: ct.Repository, Tag: tag,
 		Auth: c.Creds.AuthFor(ct.Repository)}, func(msg string) {
 		c.Log.Info("update", "container", name, "msg", msg)
+		c.say(prefix + msg)
 	})
 	if err != nil {
-		return UpdateResultOut{}, agentErr(err)
+		ae := agentErr(err)
+		c.say(prefix + "✗ " + ae.Error())
+		return UpdateResultOut{}, ae
 	}
 	if res.Success {
 		c.Registry.Invalidate(ct.Repository)
 		c.afterUpdate(context.WithoutCancel(ctx), ct.HostID, ct.Name)
+	} else {
+		msg := res.Error
+		if msg == "" {
+			msg = "Update failed."
+		}
+		c.say(prefix + "✗ " + msg)
 	}
 	steps := res.Steps
 	if steps == nil {
@@ -276,7 +291,7 @@ type UpdateOutcome struct {
 func (c *Core) runUpdates(targets []Container, hosts []string, o updateOpts) []UpdateOutcome {
 	out := c.doUpdates(targets, hosts, o)
 	if c.beginScan() {
-		c.runScan()
+		c.runRescan()
 	}
 	return out
 }
@@ -610,7 +625,7 @@ func (c *Core) runComposeUpdate(hostID string, req protocol.ComposeUpdateRequest
 		}
 	}()
 	if c.beginScan() {
-		c.runScan()
+		c.runRescan()
 	}
 }
 

@@ -133,6 +133,90 @@ export const api = {
   containerDetails: (c)          => request('GET',    cpath(c, '/details')),
   deleteContainer:  (c)          => request('DELETE', cpath(c)),
 
+  // Logs (JSON polling + WebSocket live stream)
+  fetchLogs: (c, { tail = 200 } = {}) => {
+    const q = new URLSearchParams({ tail: String(tail), follow: '0', format: 'json' })
+    if (c.host_id) q.set('host', c.host_id)
+    return request('GET', `/containers/${encodeURIComponent(c.name)}/logs?${q}`)
+  },
+
+  openLogsSocket: (c, { tail = 200, onOpen, onLine, onError, onDone } = {}) => {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const q = new URLSearchParams({ tail: String(tail) })
+    if (c.host_id) q.set('host', c.host_id)
+    const key = getApiKey()
+    if (key) q.set('api_key', key)
+    const ws = new WebSocket(`${proto}//${window.location.host}${BASE}/containers/${encodeURIComponent(c.name)}/logs/ws?${q}`)
+    let closedByClient = false
+    ws.onopen = () => onOpen?.()
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data)
+        if (msg.type === 'line') onLine?.(msg.line)
+        else if (msg.type === 'error') onError?.(msg.error)
+        else if (msg.type === 'done') onDone?.()
+      } catch {
+        onLine?.(ev.data)
+      }
+    }
+    ws.onerror = () => {
+      if (!closedByClient) onError?.('WebSocket connection error')
+    }
+    ws.onclose = () => {
+      if (!closedByClient) onDone?.()
+    }
+    return {
+      close: () => {
+        closedByClient = true
+        ws.close()
+      },
+    }
+  },
+
+  // Logs (SSE stream)
+  streamLogs: async (c, { tail = 200, follow = true, signal, onLine, onError, onDone } = {}) => {
+    const q = new URLSearchParams({ tail: String(tail), follow: follow ? '1' : '0' })
+    if (c.host_id) q.set('host', c.host_id)
+    const res = await fetch(`${BASE}/containers/${encodeURIComponent(c.name)}/logs?${q}`, {
+      headers: { ...authHeaders() },
+      signal,
+    })
+    if (!res.ok) throw await parseError(res)
+    if (!res.body) { onDone?.(); return }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    let eventName = 'message'
+    const dispatch = (block) => {
+      let data = ''
+      eventName = 'message'
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim()
+        else if (line.startsWith('data:')) data += line.slice(5).trimStart() + '\n'
+      }
+      data = data.replace(/\n$/, '')
+      if (!data && eventName === 'message') return
+      if (eventName === 'done') { onDone?.(); return }
+      if (eventName === 'log_error') {
+        try { onError?.(JSON.parse(data)) } catch { onError?.(data) }
+        return
+      }
+      try { onLine?.(JSON.parse(data)) } catch { onLine?.(data) }
+    }
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const parts = buf.split(/\r?\n\r?\n/)
+      buf = parts.pop() ?? ''
+      for (const part of parts) {
+        if (part.trim()) dispatch(part)
+      }
+    }
+    if (buf.trim()) dispatch(buf)
+    onDone?.()
+  },
+
   // Scan
   triggerScan:      ()           => request('POST',   '/scan'),
   scanStatus:       ()           => request('GET',    '/scan/status'),

@@ -45,6 +45,7 @@ const lazyChunks = {
   ComposePage:           () => import('./components/ComposePage'),
   ComposeUpdateDialog:   () => import('./components/ComposeUpdateDialog'),
   ContainerDetailDrawer: () => import('./components/ContainerDetailDrawer'),
+  ContainerLogsDrawer:   () => import('./components/ContainerLogsDrawer'),
   ErrorDetailDialog:     () => import('./components/ErrorDetailDialog'),
   SettingsPage:          () => import('./components/SettingsPage'),
 }
@@ -54,6 +55,7 @@ const ComposeLinkDialog     = lazy(lazyChunks.ComposeLinkDialog)
 const ComposePage           = lazy(lazyChunks.ComposePage)
 const ComposeUpdateDialog   = lazy(lazyChunks.ComposeUpdateDialog)
 const ContainerDetailDrawer = lazy(lazyChunks.ContainerDetailDrawer)
+const ContainerLogsDrawer   = lazy(lazyChunks.ContainerLogsDrawer)
 const ErrorDetailDialog     = lazy(lazyChunks.ErrorDetailDialog)
 const SettingsPage          = lazy(lazyChunks.SettingsPage)
 
@@ -138,6 +140,7 @@ const App = () => {
   const [search, setSearch] = useState('')
   const [filterOutdated, setFilterOutdated] = useState(false)
   const [hostFilter, setHostFilter] = useState('')          // host id | '' (all)
+  const [logsTarget, setLogsTarget] = useState(null)        // container for live log drawer
   const multiHost = hosts.length > 1
   const [confirmUpdate, setConfirmUpdate] = useState(null)  // ContainerInfo | null
   const [confirmDelete, setConfirmDelete] = useState(null)  // ContainerInfo | null
@@ -395,6 +398,7 @@ const App = () => {
             onConfirmDelete={c => setConfirmDelete(c)}
             onComposeUpdate={c => setConfirmCompose(c)}
             onShowDetails={openDetail}
+            onShowLogs={c => setLogsTarget(c)}
             onShowError={c => setErrorDetail(c)}
             onToggleAutoUpdate={c => setConfirmAuto(c)}
           />
@@ -580,6 +584,17 @@ If the new container doesn't stay running, the old one is restored.`}
               onSave={() => { refreshCompose(); setEditFile(null) }}
             />
           </Modal>
+        </Suspense>
+      )}
+
+      {/* Container live log drawer */}
+      {logsTarget && (
+        <Suspense fallback={<Opening what="live log" />}>
+          <ContainerLogsDrawer
+            container={logsTarget}
+            hostName={multiHost ? logsTarget.host_name : undefined}
+            onClose={() => setLogsTarget(null)}
+          />
         </Suspense>
       )}
 

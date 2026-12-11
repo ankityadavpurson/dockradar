@@ -9,6 +9,7 @@ import TextArea from 'xedonium/TextArea'
 import XCircleIcon from 'xedonium/icons/XCircle'
 import Flex from 'xedonium/Flex'
 import { composeApi } from '../api/client'
+import { EDITOR_CARD } from './compact'
 
 /**
  * Inline YAML editor for a stored compose file. Fetches the raw content on
@@ -43,7 +44,7 @@ export default function ComposeFileEditor({ file, onSave, onCancel }) {
   return (
     <Card
       padded={false}
-      className="overflow-hidden"
+      className={`overflow-hidden ${EDITOR_CARD}`}
       title={
         <Flex as="span" align="center" gap={2} className="normal-case tracking-normal">
           <FileCode2Icon className="h-4 w-4 shrink-0 text-app-muted" />

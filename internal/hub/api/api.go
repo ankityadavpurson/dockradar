@@ -192,10 +192,15 @@ var openPaths = map[string]bool{"/api/health": true, "/api/agent/ws": true, hook
 func (s *Server) apiKey(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := s.Settings.APIKey()
-		if key != "" && r.Method != http.MethodOptions && strings.HasPrefix(r.URL.Path, "/api/") && !openPaths[r.URL.Path] &&
-			subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Api-Key")), []byte(key)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, detail("Invalid or missing API key (X-Api-Key header)."))
-			return
+		if key != "" && r.Method != http.MethodOptions && strings.HasPrefix(r.URL.Path, "/api/") && !openPaths[r.URL.Path] {
+			got := r.Header.Get("X-Api-Key")
+			if got == "" && strings.HasSuffix(r.URL.Path, "/logs/ws") {
+				got = r.URL.Query().Get("api_key")
+			}
+			if subtle.ConstantTimeCompare([]byte(got), []byte(key)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, detail("Invalid or missing API key (X-Api-Key header)."))
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

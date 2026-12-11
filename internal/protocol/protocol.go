@@ -111,6 +111,13 @@ type RemoveResult struct {
 	Removed bool `json:"removed"`
 }
 
+// LogsRequest asks an agent to stream (or tail) a container's logs.
+type LogsRequest struct {
+	Name   string `json:"name"`
+	Tail   int    `json:"tail,omitempty"`
+	Follow bool   `json:"follow,omitempty"`
+}
+
 // ComposeReadRequest asks for a container's own compose file (label mode).
 type ComposeReadRequest struct {
 	Name string `json:"name"`

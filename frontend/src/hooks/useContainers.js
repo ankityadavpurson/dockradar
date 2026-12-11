@@ -78,7 +78,7 @@ export function useContainers() {
   const startPolling = useCallback(() => {
     if (pollRef.current) return
     let inFlight = false   // skip ticks while the last status call is still waiting
-    pollRef.current = setInterval(async () => {
+    const tick = async () => {
       if (inFlight) return
       inFlight = true
       try {
@@ -94,7 +94,9 @@ export function useContainers() {
       } catch { /* ignore */ } finally {
         inFlight = false
       }
-    }, 1500)
+    }
+    tick()
+    pollRef.current = setInterval(tick, 1500)
   }, [fetchContainers, fetchHealth])
 
   // ── Initial load ──────────────────────────────────────────────────────────
@@ -142,8 +144,10 @@ export function useContainers() {
   const updateOne = useCallback(async (c) => {
     const { name } = c
     setLoading(true)
+    setScanStatus({ scanning: false, updating: true, progress: [] })
     setLogVisible(true)
     setUpdatingKeys(new Set([containerKey(c)]))
+    startPolling()
     try {
       notify(`Updating ${name}…`, 'info')
       const result = await api.updateOne(c)
@@ -156,10 +160,17 @@ export function useContainers() {
     } catch (e) {
       notify(e.message, 'error')
     } finally {
+      if (pollRef.current) {
+        clearInterval(pollRef.current)
+        pollRef.current = null
+      }
+      try {
+        setScanStatus(await api.scanStatus())
+      } catch { /* ignore */ }
       setLoading(false)
       setUpdatingKeys(new Set())
     }
-  }, [notify, fetchContainers])
+  }, [notify, fetchContainers, startPolling])
 
   const updateSelected = useCallback(async () => {
     // `selected` holds container ids, which are unique across hosts.
@@ -168,6 +179,7 @@ export function useContainers() {
     try {
       await api.updateSelected(targets.map(c => c.id))
       notify(`Updating ${targets.length} container(s)…`, 'info')
+      setScanStatus({ scanning: false, updating: true, progress: [] })
       setLogVisible(true)
       setUpdatingKeys(new Set(targets.map(containerKey)))
       setSelected(new Set())
@@ -186,6 +198,7 @@ export function useContainers() {
         return
       }
       notify(`Updating ${res.containers.length} container(s)…`, 'info')
+      setScanStatus({ scanning: false, updating: true, progress: [] })
       setLogVisible(true)
       // The answer lists names; mark the outdated containers carrying them.
       const names = new Set(res.containers)
@@ -202,6 +215,7 @@ export function useContainers() {
   const composeUpdateOne = useCallback(async (c) => {
     try {
       notify(`Starting compose update for ${c.name}…`, 'info')
+      setScanStatus({ scanning: false, updating: true, progress: [] })
       setLogVisible(true)
       setUpdatingKeys(new Set([containerKey(c)]))
       await composeApi.updateViaCompose(c)

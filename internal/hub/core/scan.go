@@ -50,13 +50,24 @@ func (c *Core) ScheduledScan() {
 	c.scanAndAutoUpdate()
 }
 
-// runScan does a full scan; the caller has claimed the scan flag.
-func (c *Core) runScan() {
+// runScan does a full scan, clearing previous progress; the caller has
+// claimed the scan flag.
+func (c *Core) runScan() { c.scan(true) }
+
+// runRescan runs a post-update scan without clearing the update progress log;
+// the caller has claimed the scan flag.
+func (c *Core) runRescan() { c.scan(false) }
+
+func (c *Core) scan(clear bool) {
 	defer c.endScan()
 	ctx := context.Background()
 	c.Log.Info("scan started")
-	c.clearProgress()
-	c.say("🔍 Discovering containers...")
+	if clear {
+		c.clearProgress()
+		c.say("🔍 Discovering containers...")
+	} else {
+		c.say("🔍 Rescanning containers...")
+	}
 	c.refreshAll(ctx, 0)
 
 	var onlineIDs = map[string]bool{}

@@ -292,6 +292,93 @@ func (e *Engine) Logs(ctx context.Context, id string, tail int) (string, error) 
 	return demuxLogs(data), nil
 }
 
+// StreamLogs streams container log lines (optionally following live output)
+// until EOF or ctx cancellation.
+func (e *Engine) StreamLogs(ctx context.Context, id string, tail int, follow bool, onLine func(string)) error {
+	if tail <= 0 {
+		tail = 200
+	}
+	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "timestamps": {"1"}, "tail": {fmt.Sprint(tail)}}
+	if follow {
+		q.Set("follow", "1")
+	}
+	resp, err := e.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/logs", q, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	emitLines := func(buf *bytes.Buffer, chunk []byte) {
+		buf.Write(chunk)
+		for {
+			b := buf.Bytes()
+			i := bytes.IndexByte(b, '\n')
+			if i < 0 {
+				break
+			}
+			line := strings.TrimRight(string(b[:i]), "\r")
+			buf.Next(i + 1)
+			if line != "" && onLine != nil {
+				onLine(line)
+			}
+		}
+	}
+
+	ct := resp.Header.Get("Content-Type")
+	br := bufio.NewReader(resp.Body)
+	multiplexed := strings.Contains(ct, "multiplexed-stream")
+	if !multiplexed && !strings.Contains(ct, "raw-stream") {
+		if hdr, err := br.Peek(8); err == nil && (hdr[0] == 0 || hdr[0] == 1 || hdr[0] == 2) && hdr[1] == 0 && hdr[2] == 0 && hdr[3] == 0 {
+			multiplexed = true
+		}
+	}
+
+	var lineBuf bytes.Buffer
+	if multiplexed {
+		var hdr [8]byte
+		for {
+			if _, err := io.ReadFull(br, hdr[:]); err != nil {
+				if lineBuf.Len() > 0 && onLine != nil {
+					if s := strings.TrimRight(lineBuf.String(), "\r\n"); s != "" {
+						onLine(s)
+					}
+				}
+				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || ctx.Err() != nil {
+					return nil
+				}
+				return err
+			}
+			n := int(hdr[4])<<24 | int(hdr[5])<<16 | int(hdr[6])<<8 | int(hdr[7])
+			if n <= 0 {
+				continue
+			}
+			if n > 4<<20 {
+				return fmt.Errorf("docker log frame too large (%d bytes)", n)
+			}
+			frame := make([]byte, n)
+			if _, err := io.ReadFull(br, frame); err != nil {
+				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || ctx.Err() != nil {
+					return nil
+				}
+				return err
+			}
+			emitLines(&lineBuf, frame)
+		}
+	}
+
+	sc := bufio.NewScanner(br)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		if s := strings.TrimRight(sc.Text(), "\r"); s != "" && onLine != nil {
+			onLine(s)
+		}
+	}
+	if err := sc.Err(); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
 // demuxLogs strips Docker's 8-byte stream headers (non-TTY containers).
 func demuxLogs(data []byte) string {
 	var out bytes.Buffer
