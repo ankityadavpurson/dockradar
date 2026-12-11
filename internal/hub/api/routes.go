@@ -52,6 +52,12 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /api/update/selected", s.updateSelected)
 	h("POST /api/update/all", s.updateAll)
 
+	h("GET /api/webhooks", s.listWebhooks)
+	h("POST /api/webhooks", s.createWebhook)
+	h("DELETE /api/webhooks/{id}", s.deleteWebhook)
+	h("POST /api/webhooks/{id}/rotate-token", s.rotateWebhookToken)
+	h("POST "+hookPath, s.triggerWebhook)
+
 	h("POST /api/compose", s.uploadCompose)
 	h("GET /api/compose", s.listCompose)
 	h("GET /api/compose/associations", s.listAssociations)

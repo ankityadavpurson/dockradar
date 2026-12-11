@@ -124,5 +124,5 @@ func (c *Core) autoUpdate() {
 		return
 	}
 	c.Log.Info("auto-update started", "containers", names(targets))
-	c.runUpdates(targets, hosts, modes)
+	c.runUpdates(targets, hosts, updateOpts{modes: modes, kind: "auto-update"})
 }

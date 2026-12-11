@@ -17,6 +17,16 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   auto-update on are updated; an update that fails is retried at the next
   scan, not in a loop. Rows show an **Auto** badge. API:
   `PUT /api/containers/{name}/auto-update`.
+- **Webhooks.** *Settings → Webhooks* creates a webhook for an image, with its
+  own token (shown once) and ready-to-paste curl and GitHub Actions calls. A
+  CI/CD pipeline or another app calls it after pushing the image, and every
+  container running that image re-pulls its current tag and is recreated,
+  through its compose project when it has one. Read-only hosts and containers
+  pinned to a digest are skipped. `?wait=true` waits and fails (HTTP 500)
+  when an update fails. A webhook can only update its own image and needs no
+  `API_KEY`. API: `POST /api/hooks/update` with the token in an
+  `Authorization: Bearer` header (never in the URL); manage them with
+  `/api/webhooks`.
 
 ## [14.0.0] - 2026-12-09
 

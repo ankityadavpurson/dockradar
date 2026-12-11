@@ -27,6 +27,7 @@ import { setApiKey, settingsApi } from '../api/client'
 import HostsCard from './HostsCard'
 import RegistriesCard from './RegistriesCard'
 import StatusDot from './StatusDot'
+import WebhooksCard from './WebhooksCard'
 import { BTN, BTN_SM, ICON, INPUT } from './compact'
 import BodyText from 'xedonium/BodyText'
 import Loader from 'xedonium/Loader'
@@ -42,13 +43,14 @@ const GROUPS = [
     subtitle: 'Read when DockRadar starts, so they can\'t be changed here.' },
 ]
 
-// Tab order: the editable groups, then hosts and registries, then Server.
+// Tab order: the editable groups, then hosts, registries and webhooks, then Server.
 const TABS = [
   { id: 'scanning', title: 'Scanning' },
   { id: 'email', title: 'Email' },
   { id: 'security', title: 'Security' },
   { id: 'hosts', title: 'Hosts' },
   { id: 'registries', title: 'Registries' },
+  { id: 'webhooks', title: 'Webhooks' },
   { id: 'server', title: 'Server' },
 ]
 
@@ -282,11 +284,12 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
     if (id === 'registries') {
       return <RegistriesCard prefill={registryPrefill} notify={notify} onSaved={onCredentialsSaved} containers={containers} />
     }
+    if (id === 'webhooks') return <WebhooksCard notify={notify} containers={containers} />
     return groupCard(GROUPS.find(g => g.id === id))
   }
 
   const tabItems = TABS
-    .filter(t => t.id === 'hosts' || t.id === 'registries' || byGroup[t.id]?.length)
+    .filter(t => t.id === 'hosts' || t.id === 'registries' || t.id === 'webhooks' || byGroup[t.id]?.length)
     .map(t => {
       const { changed, invalid } = groupState(t.id)
       return {

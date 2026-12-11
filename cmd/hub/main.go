@@ -36,6 +36,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/secrets"
 	"github.com/ankityadavpurson/dockradar/internal/hub/settings"
 	"github.com/ankityadavpurson/dockradar/internal/hub/store"
+	"github.com/ankityadavpurson/dockradar/internal/hub/webhooks"
 	"github.com/ankityadavpurson/dockradar/internal/logfile"
 	"github.com/ankityadavpurson/dockradar/internal/version"
 )
@@ -214,6 +215,10 @@ func run() error {
 	if err := cs.Load(ctx); err != nil {
 		return fmt.Errorf("loading compose files: %w", err)
 	}
+	hooks := webhooks.New(db, log)
+	if err := hooks.Load(ctx); err != nil {
+		return fmt.Errorf("loading webhooks: %w", err)
+	}
 	reg := registry.New(cr.Get, time.Duration(set.Int("REGISTRY_CACHE_TTL"))*time.Second, log)
 	cr.OnChange(reg.CredentialsChanged) // new credentials apply to the very next check
 
@@ -273,7 +278,7 @@ func run() error {
 	srv := &http.Server{
 		Addr: net.JoinHostPort(host, strconv.Itoa(port)),
 		Handler: (&api.Server{Core: c, Settings: set, Creds: cr, Compose: cs, Registry: reg, Mail: mail,
-			Hosts: hosts, Version: version.Version, SPA: spaFS(log), Log: log}).Handler(),
+			Hosts: hosts, Webhooks: hooks, Version: version.Version, SPA: spaFS(log), Log: log}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", srv.Addr)

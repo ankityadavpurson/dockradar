@@ -28,6 +28,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/secrets"
 	"github.com/ankityadavpurson/dockradar/internal/hub/settings"
 	"github.com/ankityadavpurson/dockradar/internal/hub/store"
+	"github.com/ankityadavpurson/dockradar/internal/hub/webhooks"
 	"github.com/ankityadavpurson/dockradar/internal/protocol"
 )
 
@@ -224,8 +225,12 @@ func newHub(t *testing.T, env map[string]string, spa fstest.MapFS) *hub {
 	hosts.SetEvents(agents.Events{Inventory: c.SetInventory, Online: c.HostOnline,
 		Offline: c.HostOffline, Removed: c.ForgetHost})
 	hosts.PingInterval, hosts.PingTimeout = 200*time.Millisecond, time.Second
+	hooks := webhooks.New(db, log)
+	if err := hooks.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
 	s := &Server{Core: c, Settings: set, Creds: cr, Compose: cs, Registry: reg, Mail: mail, Hosts: hosts,
-		Version: "14.0.0-test", Log: log}
+		Webhooks: hooks, Version: "14.0.0-test", Log: log}
 	if spa != nil {
 		s.SPA = spa
 	}

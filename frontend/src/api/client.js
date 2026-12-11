@@ -150,3 +150,12 @@ export const hostsApi = {
   remove:      (id)              => request('DELETE', `/hosts/${encodeURIComponent(id)}`),
   rotateToken: (id)              => request('POST',   `/hosts/${encodeURIComponent(id)}/rotate-token`),
 }
+
+// Webhooks that update the containers running one image. Creating one or
+// rotating its token returns the token once, with ready-to-paste calls.
+export const webhooksApi = {
+  list:        ()                => request('GET',    '/webhooks'),
+  create:      (name, image)     => request('POST',   '/webhooks', { name, image }),
+  remove:      (id)              => request('DELETE', `/webhooks/${encodeURIComponent(id)}`),
+  rotateToken: (id)              => request('POST',   `/webhooks/${encodeURIComponent(id)}/rotate-token`),
+}
