@@ -10,12 +10,15 @@ import Stack from 'xedonium/Stack'
 import Image from 'xedonium/Image'
 import StatusDot from './StatusDot'
 
-export default function Header({ health, containers, page, onOpenSettings, onOpenHome }) {
+export default function Header({ health, disconnected, containers, page, onOpenSettings, onOpenHome }) {
   const total = containers.length
   const running = containers.filter(c => c.status === 'running').length
   const outdated = containers.filter(c => c.update_status === 'update_available').length
 
-  const connected = !!health?.docker_connected
+  // Without an answer from DockRadar, Docker's state is unknown, not offline.
+  const unknown = disconnected || !health
+  const connected = !unknown && health.docker_connected
+  const status = unknown ? 'Disconnected' : connected ? 'Docker connected' : 'Docker offline'
 
   const divider = (cls = '') => <Divider orientation="vertical" className={`!h-5 !self-center ${cls}`} />
 
@@ -48,10 +51,10 @@ export default function Header({ health, containers, page, onOpenSettings, onOpe
         <Flex className="flex-1" />
 
         <Flex as="span" align="center" gap={2} className="shrink-0 px-1 text-[13px] sm:px-0"
-          title={connected ? 'Docker connected' : 'Docker offline'}>
-          <StatusDot color={connected ? 'success' : 'danger'} />
-          <span className={`hidden md:inline ${connected ? 'text-app-soft' : 'text-red-500'}`}>
-            {connected ? 'Docker connected' : 'Docker offline'}
+          title={status}>
+          <StatusDot color={unknown ? 'warning' : connected ? 'success' : 'danger'} />
+          <span className={`hidden md:inline ${unknown ? 'text-amber-500' : connected ? 'text-app-soft' : 'text-red-500'}`}>
+            {status}
           </span>
         </Flex>
 

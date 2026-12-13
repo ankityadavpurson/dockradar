@@ -9,6 +9,12 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **Clear message when DockRadar can't be reached.** An expired login on a
+  reverse proxy, a stopped server or a lost network showed as *Docker offline*
+  and *Failed to fetch*. A banner now says which it is, and the page reconnects
+  on its own when the server is back.
+
 ## [14.2.0] - 2026-12-11
 
 ### Added
