@@ -9,6 +9,8 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.5.0] - 2026-12-21
+
 ### Added
 - **Settings → About.** Shows the hub version, commit and uptime, platform, Go
   and agent protocol versions, the Docker Engine and Compose CLI on the hub's
@@ -23,6 +25,7 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the image digest.
 - Upgraded xedonium to 1.32.0.
 - The theme toggle's sun icon is black in the light theme.
+
 
 ## [14.4.0] - 2026-12-11
 
@@ -501,7 +504,8 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.5.0...HEAD
+[14.5.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...v14.5.0
 [14.4.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...v14.4.0
 [14.3.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...v14.3.0
 [14.2.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.1.0...v14.2.0
