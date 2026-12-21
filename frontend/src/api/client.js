@@ -12,6 +12,18 @@ const API_KEY_STORAGE = 'dockradar_api_key'
 /** Fired on window whenever the API answers 401 (missing or wrong key). */
 export const AUTH_REQUIRED_EVENT = 'dockradar:auth-required'
 
+/**
+ * Fired on window after every API call. detail: null when DockRadar answered,
+ * else a CONNECTION_PROBLEMS key saying why the call never reached it.
+ */
+export const CONNECTION_EVENT = 'dockradar:connection'
+
+export const CONNECTION_PROBLEMS = {
+  session:     'Your session may have expired. Reload the page to sign in.',
+  unreachable: "Can't reach DockRadar. Check your connection, or whether the server is running.",
+  unavailable: "DockRadar isn't responding. It may be restarting.",
+}
+
 export function getApiKey() {
   try { return localStorage.getItem(API_KEY_STORAGE) || '' } catch { return '' }
 }
@@ -28,9 +40,44 @@ function authHeaders() {
   return key ? { 'X-Api-Key': key } : {}
 }
 
+/**
+ * Why a response didn't come from DockRadar but from something in front of it
+ * (a reverse proxy or login page), or null when it did. The API never
+ * redirects, and its errors are always JSON.
+ */
+function connectionProblem(res) {
+  if (res.type === 'opaqueredirect') return 'session'
+  const type = res.headers.get('Content-Type') ?? ''
+  if (res.ok) return type.includes('text/html') ? 'session' : null
+  if (type.includes('json')) return null
+  if (res.status === 401 || res.status === 403) return 'session'
+  return res.status >= 502 ? 'unavailable' : null
+}
+
+/** fetch() for the API: throws an error with `connection` set when DockRadar wasn't reached. */
+async function apiFetch(path, opts) {
+  let res, problem
+  try {
+    // 'manual': a login redirect to another site would otherwise only show up
+    // as "Failed to fetch".
+    res = await fetch(`${BASE}${path}`, { ...opts, redirect: 'manual' })
+    problem = connectionProblem(res)
+  } catch (e) {
+    if (e.name === 'AbortError') throw e
+    problem = 'unreachable'
+  }
+  window.dispatchEvent(new CustomEvent(CONNECTION_EVENT, { detail: problem }))
+  if (problem) {
+    const error = new Error(CONNECTION_PROBLEMS[problem])
+    error.connection = problem
+    throw error
+  }
+  return res
+}
+
 /** True when `key` is accepted by the API (checked against a guarded route). */
 export async function verifyApiKey(key) {
-  const res = await fetch(`${BASE}/scan/status`, { headers: { 'X-Api-Key': key } })
+  const res = await apiFetch('/scan/status', { headers: { 'X-Api-Key': key } })
   if (res.status === 401) return false
   if (!res.ok) throw await parseError(res)
   return true
@@ -55,7 +102,7 @@ async function request(method, path, body) {
   }
   if (body !== undefined) opts.body = JSON.stringify(body)
 
-  const res = await fetch(`${BASE}${path}`, opts)
+  const res = await apiFetch(path, opts)
   if (!res.ok) throw await parseError(res)
   return res.json()
 }
@@ -125,6 +172,7 @@ const cpath = (c, suffix = '') => `/containers/${encodeURIComponent(c.name)}${su
 export const api = {
   // Health
   health:           ()           => request('GET',    '/health'),
+  about:            ()           => request('GET',    '/about'),
   testEmail:        ()           => request('POST',   '/email/test'),
 
   // Containers
@@ -184,7 +232,7 @@ export const api = {
   streamLogs: async (c, { tail = 200, follow = true, signal, onLine, onError, onDone } = {}) => {
     const q = new URLSearchParams({ tail: String(tail), follow: follow ? '1' : '0' })
     if (c.host_id) q.set('host', c.host_id)
-    const res = await fetch(`${BASE}/containers/${encodeURIComponent(c.name)}/logs?${q}`, {
+    const res = await apiFetch(`/containers/${encodeURIComponent(c.name)}/logs?${q}`, {
       headers: { ...authHeaders() },
       signal,
     })
@@ -268,7 +316,7 @@ export const composeApi = {
   upload:        async (file) => {
     const fd = new FormData()
     fd.append('file', file)
-    const res = await fetch(`${BASE}/compose`, { method: 'POST', body: fd, headers: authHeaders() })
+    const res = await apiFetch('/compose', { method: 'POST', body: fd, headers: authHeaders() })
     if (!res.ok) throw await parseError(res)
     return res.json()
   },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, composeApi, containerKey, hostsApi, registriesApi, registryHostOf } from '../api/client'
+import { api, composeApi, CONNECTION_EVENT, containerKey, hostsApi, registriesApi, registryHostOf } from '../api/client'
 
 /**
  * Central data hook.
@@ -9,6 +9,8 @@ export function useContainers() {
   const [containers, setContainers]   = useState([])
   const [scanStatus, setScanStatus]   = useState(null)   // { scanning, updating, progress, ... }
   const [health, setHealth]           = useState(null)
+  // Why API calls aren't reaching DockRadar (a CONNECTION_PROBLEMS key), or null.
+  const [connectionProblem, setConnectionProblem] = useState(null)
   const [selected, setSelected]       = useState(new Set())
   const [loading, setLoading]         = useState(false)
   // True until the first health + containers fetch resolves - drives the
@@ -69,10 +71,37 @@ export function useContainers() {
       setContainers(data)
       setError(null)
     } catch (e) {
-      setError(e.message)
+      if (!e.connection) setError(e.message)   // the connection banner covers those
     }
   }, [])
 
+  // ── Connection to DockRadar ───────────────────────────────────────────────
+  useEffect(() => {
+    const onConnection = (e) => setConnectionProblem(e.detail)
+    window.addEventListener(CONNECTION_EVENT, onConnection)
+    return () => window.removeEventListener(CONNECTION_EVENT, onConnection)
+  }, [])
+
+  const retryConnection = useCallback(
+    () => Promise.all([fetchHealth(), fetchContainers()]), [fetchHealth, fetchContainers])
+
+  // Check again every 5 s until health is back, not just at the next 30 s
+  // refresh. An expired session waits for the user instead.
+  const retrying = connectionProblem ? connectionProblem !== 'session' : !health
+  useEffect(() => {
+    if (!retrying) return
+    const timer = setInterval(() => {
+      if (healthInFlightRef.current === 0) fetchHealth()
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [retrying, fetchHealth])
+
+  // Once reconnected, reload the list that couldn't be fetched meanwhile.
+  const wasDisconnectedRef = useRef(false)
+  useEffect(() => {
+    if (wasDisconnectedRef.current && !connectionProblem) fetchContainers()
+    wasDisconnectedRef.current = !!connectionProblem
+  }, [connectionProblem, fetchContainers])
 
   // ── Poll scan status while busy ───────────────────────────────────────────
   const startPolling = useCallback(() => {
@@ -340,6 +369,8 @@ export function useContainers() {
     containers,
     scanStatus,
     health,
+    connectionProblem,
+    retryConnection,
     selected,
     loading,
     initialLoading,

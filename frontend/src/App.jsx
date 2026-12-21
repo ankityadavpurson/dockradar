@@ -7,7 +7,7 @@ import Container from 'xedonium/Container'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
 import radarLoader from '../assets/radar-loader.svg'
-import { AUTH_REQUIRED_EVENT, composeServiceOf, composeUsable, containerKey } from './api/client'
+import { AUTH_REQUIRED_EVENT, CONNECTION_PROBLEMS, composeServiceOf, composeUsable, containerKey } from './api/client'
 import ConfirmDialog from './components/ConfirmDialog'
 import AutoUpdateDialog from './components/AutoUpdateDialog'
 import ContainerTable from './components/ContainerTable'
@@ -70,7 +70,7 @@ const pageFromHash = () => ({ [SETTINGS_HASH]: 'settings', [COMPOSE_HASH]: 'comp
 
 const App = () => {
   const {
-    containers, scanStatus, health,
+    containers, scanStatus, health, connectionProblem, retryConnection,
     selected, loading, initialLoading, isBusy, error, toasts, dismissToast, updatingKeys,
     scanningKeys, scanOne, scanRegistry, setAutoUpdate, hosts,
     triggerScan, updateOne, updateSelected, updateAll, deleteContainer, testEmail,
@@ -231,6 +231,16 @@ const App = () => {
     // On Settings the save bar is fixed to the window's bottom: pad the page by its height.
     <Stack gap={0} className={`min-h-screen ${page === 'settings' ? 'pb-14' : ''}`}>
 
+      {connectionProblem && (
+        <Alert tone="warning" title="Disconnected.">
+          <Flex align="center" wrap gap={3}>
+            <span>{CONNECTION_PROBLEMS[connectionProblem]}</span>
+            {connectionProblem === 'session'
+              ? <Button variant="secondary" onClick={() => window.location.reload()}>Reload</Button>
+              : <Button variant="secondary" onClick={retryConnection}>Try again</Button>}
+          </Flex>
+        </Alert>
+      )}
       {health && !health.docker_connected && (health.hosts_total ?? 1) === 1 && (
         <Alert tone="danger" title="Docker unavailable.">
           {hosts.length === 1 && !hosts[0].is_local
@@ -252,6 +262,7 @@ const App = () => {
       {/* Header */}
       <Header
         health={health}
+        disconnected={!!connectionProblem}
         containers={containers}
         page={page}
         onOpenSettings={openSettings}

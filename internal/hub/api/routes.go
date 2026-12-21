@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +22,7 @@ import (
 	"github.com/ankityadavpurson/dockradar/internal/hub/creds"
 	"github.com/ankityadavpurson/dockradar/internal/hub/registry"
 	"github.com/ankityadavpurson/dockradar/internal/hub/settings"
+	"github.com/ankityadavpurson/dockradar/internal/protocol"
 )
 
 const maxComposeFileSize = 1 << 20 // 1 MiB
@@ -27,6 +30,7 @@ const maxComposeFileSize = 1 << 20 // 1 MiB
 func (s *Server) routes(mux *http.ServeMux) {
 	h := mux.HandleFunc
 	h("GET /api/health", s.health)
+	h("GET /api/about", s.about)
 	h("POST /api/email/test", s.emailTest)
 	h("GET /api/settings", s.getSettings)
 	h("PUT /api/settings", s.putSettings)
@@ -87,6 +91,32 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Core.Health(r.Context(), s.Version))
+}
+
+var startedAt = time.Now()
+
+// about reports what this build is: versions, platform and uptime.
+func (s *Server) about(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{
+		"version": s.Version, "go_version": runtime.Version(),
+		"os_arch": runtime.GOOS + "/" + runtime.GOARCH, "protocol_version": protocol.Version,
+		"started_at": startedAt.UTC().Format(time.RFC3339),
+		"repository": "https://github.com/ankityadavpurson/dockradar", "license": "MIT",
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, kv := range bi.Settings {
+			switch kv.Key {
+			case "vcs.revision":
+				if len(kv.Value) > 7 {
+					kv.Value = kv.Value[:7]
+				}
+				out["commit"] = kv.Value
+			case "vcs.time":
+				out["commit_time"] = kv.Value
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) emailTest(w http.ResponseWriter, r *http.Request) {
