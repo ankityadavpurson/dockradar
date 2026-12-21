@@ -308,7 +308,6 @@ func buildText(cfg Config, updates []Update, note string) string {
 			"  Container : "+u.ContainerName,
 			"  Image     : "+u.Image,
 			"  Tag       : "+u.Tag,
-			"  Digest    : "+u.Digest,
 			"")
 	}
 	if cfg.AppURL != "" {
@@ -318,73 +317,104 @@ func buildText(cfg Config, updates []Update, note string) string {
 }
 
 func buildHTML(cfg Config, updates []Update, note string) string {
-	const brand = "#1847c9"
-	const cell = "padding:9px 10px;border-bottom:1px solid #f0f0f0;font-family:'Courier New',monospace;word-break:break-word;overflow-wrap:anywhere;"
+	// The dashboard's theme: xedonium light palette (primary = "strong" grey,
+	// no accent hue), Segoe UI, flat panels, 1 px borders, square corners.
+	// Clients that honor prefers-color-scheme get the navy dark theme from
+	// index.css via the classes below.
+	const (
+		bg     = "#efeff0"
+		card   = "#ffffff"
+		border = "#b5b5b5"
+		soft   = "#d8d8d8"
+		text   = "#151515"
+		strong = "#222222"
+		muted  = "#626262"
+		sans   = "'Segoe UI Variable Text','Segoe UI',system-ui,-apple-system,BlinkMacSystemFont,Roboto,'Helvetica Neue',Arial,sans-serif"
+		mono   = "'Cascadia Mono','Cascadia Code',Consolas,'Courier New',monospace"
+	)
+	const cell = "padding:9px 12px;border-bottom:1px solid " + soft + ";font-family:" + mono + ";font-size:12px;word-break:break-word;overflow-wrap:anywhere;"
 	const nowrapCell = cell + "white-space:nowrap;"
-	const badgeCell = "padding:9px 10px;border-bottom:1px solid #f0f0f0;white-space:nowrap;"
-	const th = "text-align:left;padding:9px 10px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;color:#334155;font-weight:600;"
+	const badgeCell = "padding:9px 12px;border-bottom:1px solid " + soft + ";white-space:nowrap;"
+	const th = "text-align:left;padding:8px 12px;background:" + bg + ";border-bottom:1px solid " + border + ";color:" + muted + ";font-family:" + sans + ";font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;"
 	const thNowrap = th + "white-space:nowrap;"
-	const badge = "display:inline-block;padding:2px 8px;background:#eef2fc;color:" + brand + ";" +
-		"border-radius:10px;font-size:12px;font-family:'Courier New',monospace;"
+	const badge = "display:inline-block;padding:1px 7px;border:1px solid " + strong + ";color:" + strong + ";font-size:12px;font-family:" + mono + ";"
 	esc := html.EscapeString
 
 	var rows strings.Builder
 	for _, u := range updates {
 		fmt.Fprintf(&rows, `
               <tr>
-                <td style="%scolor:#1a1a1a;">%s</td>
-                <td style="%scolor:#374151;">%s</td>
-                <td style="%s"><span style="%s">%s</span></td>
-                <td style="%scolor:#6b7280;">%s</td>
-              </tr>`, nowrapCell, esc(u.ContainerName), cell, esc(u.Image), badgeCell, badge, esc(u.Tag), nowrapCell, esc(u.Digest))
+                <td class="sc sr" style="%scolor:%s;">%s</td>
+                <td class="tc sr" style="%scolor:%s;">%s</td>
+                <td class="sr" style="%s"><span class="bdg" style="%s">%s</span></td>
+              </tr>`, nowrapCell, strong, esc(u.ContainerName), cell, text, esc(u.Image), badgeCell, badge, esc(u.Tag))
 	}
 
 	noteBanner := ""
 	if note != "" {
 		noteBanner = fmt.Sprintf(`
-        <div style="background:#eef2fc;border:1px solid #c7d6f5;border-radius:6px;padding:10px 14px;margin:0 0 18px;">
-          <span style="font-size:13px;line-height:1.5;color:%s;">%s</span>
-        </div>`, brand, esc(note))
+        <div class="bgc bd" style="border:1px solid %s;background:%s;padding:10px 14px;margin:0 0 18px;">
+          <span class="tc" style="font-size:13px;line-height:1.5;color:%s;">%s</span>
+        </div>`, border, bg, text, esc(note))
 	}
 	button := ""
 	if cfg.AppURL != "" {
 		button = fmt.Sprintf(`
         <div style="margin:22px 0 4px;">
-          <a href="%s" style="display:inline-block;padding:10px 20px;background:%s;border-radius:6px;color:#ffffff;text-decoration:none;font-size:14px;line-height:1.4;font-weight:600;">Open DockRadar</a>
-        </div>`, esc(cfg.AppURL), brand)
+          <a class="btn" href="%s" style="display:inline-block;padding:9px 20px;background:%s;border:1px solid %s;color:%s;text-decoration:none;font-size:14px;line-height:1.4;font-weight:600;">Open DockRadar</a>
+        </div>`, esc(cfg.AppURL), strong, strong, bg)
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
-<body style="margin:0;padding:0;background:#f4f4f5;">
-  <div style="width:100%%;background:#f4f4f5;padding:20px 0;">
-    <div style="max-width:680px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;">
-      <div style="background:#ffffff;padding:12px;">
-        <h1 style="margin:0 0 2px;font-size:20px;line-height:1.4;font-weight:700;color:%[1]s;">DockRadar</h1>
-        <hr style="border:0;border-top:2px solid #e5e5e5;margin:6px 0 10px;">
-        <p style="margin:0 0 20px;font-size:13px;line-height:1.5;color:#6b7280;">Docker image monitoring and update dashboard</p>%[2]s
-        <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:12px 14px;margin:0 0 18px;">
-          <span style="font-size:15px;line-height:1.4;font-weight:600;color:#92400e;">%[3]s</span>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<style>
+@media (prefers-color-scheme: dark) {
+  .page, .bgc { background:#0a1016 !important; }
+  .card { background:#0e161e !important; border-color:#243240 !important; }
+  .bd, .tbl { border-color:#243240 !important; }
+  .rule { border-top-color:#243240 !important; }
+  .st, .sc { color:#e8e8e8 !important; }
+  .tc { color:#ffffff !important; }
+  .mu { color:#8c9aa6 !important; }
+  .sr { border-bottom-color:#243240 !important; }
+  .th { background:#0a1016 !important; border-bottom-color:#243240 !important; color:#8c9aa6 !important; }
+  .bdg { border-color:#e8e8e8 !important; color:#e8e8e8 !important; }
+  .btn { background:#e8e8e8 !important; border-color:#e8e8e8 !important; color:#0a1016 !important; }
+}
+</style>
+</head>
+<body style="margin:0;padding:0;background:%[8]s;" class="page">
+  <div class="page" style="width:100%%;background:%[8]s;padding:24px 0;">
+    <div style="max-width:680px;margin:0 auto;font-family:%[9]s;color:%[10]s;">
+      <div class="card bd" style="background:%[11]s;border:1px solid %[12]s;padding:20px 22px;">
+        <h1 class="st" style="margin:0 0 2px;font-size:18px;line-height:1.4;font-weight:600;color:%[13]s;">DockRadar</h1>
+        <p class="mu" style="margin:0 0 14px;font-size:13px;line-height:1.5;color:%[14]s;">Docker image monitoring and update dashboard</p>
+        <hr class="rule" style="border:0;border-top:1px solid %[12]s;margin:0 0 18px;">%[2]s
+        <div class="bgc bd" style="border:1px solid %[12]s;background:%[8]s;padding:10px 14px;margin:0 0 18px;">
+          <span class="st" style="font-size:14px;line-height:1.4;font-weight:600;color:%[13]s;">%[3]s</span>
         </div>
-        <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#374151;">The following container images have newer versions available:</p>
-        <div style="width:100%%;overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        <p class="tc" style="margin:0 0 14px;font-size:14px;line-height:1.5;color:%[10]s;">The following container images have newer versions available:</p>
+        <div class="tbl" style="width:100%%;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid %[12]s;">
           <table width="100%%" cellpadding="0" cellspacing="0" border="0" style="width:100%%;border-collapse:collapse;font-size:13px;">
             <thead>
               <tr>
-                <th style="%[4]s">Container</th>
-                <th style="%[5]s">Image</th>
-                <th style="%[4]s">Tag</th>
-                <th style="%[4]s">Digest</th>
+                <th class="th" style="%[4]s">Container</th>
+                <th class="th" style="%[5]s">Image</th>
+                <th class="th" style="%[4]s">Tag</th>
               </tr>
             </thead>
             <tbody>%[6]s</tbody>
           </table>
         </div>%[7]s
-        <p style="margin:22px 0 0;font-size:12px;line-height:1.5;color:#9ca3af;">Sent by DockRadar</p>
+        <p class="mu" style="margin:22px 0 0;font-size:12px;line-height:1.5;color:%[14]s;">Sent by DockRadar</p>
       </div>
     </div>
   </div>
 </body>
-</html>`, brand, noteBanner, title(len(updates)), thNowrap, th, rows.String(), button)
+</html>`, "", noteBanner, title(len(updates)), thNowrap, th, rows.String(), button, bg, sans, text, card, border, strong, muted)
 }
