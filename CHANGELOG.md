@@ -9,11 +9,22 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-- **Clear message when DockRadar can't be reached.** An expired login on a
-  reverse proxy, a stopped server or a lost network showed as *Docker offline*
-  and *Failed to fetch*. A banner now says which it is, and the page reconnects
-  on its own when the server is back.
+## [14.4.0] - 2026-12-11
+
+### Added
+- mask secrets in logs, progress, server logs and API headers
+
+### Changed
+- mark fake secrets in redaction tests for gitleaks
+
+## [14.3.0] - 2026-12-11
+
+### Added
+- live container logs drawer and 1px focus styling
+- compose stacks with automatic linking, project folders and preflight checks
+
+### Changed
+- gofmt internal/protocol/wire.go
 
 ## [14.2.0] - 2026-12-11
 
@@ -475,7 +486,9 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...HEAD
+[14.4.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...v14.4.0
+[14.3.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...v14.3.0
 [14.2.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.1.0...v14.2.0
 [14.1.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.1...v14.1.0
 [14.0.1]: https://github.com/ankityadavpurson/dockradar/compare/v14.0.0...v14.0.1
