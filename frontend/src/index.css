@@ -28,6 +28,9 @@ button[aria-haspopup='listbox']:focus { box-shadow: none !important; }
   outline-offset: -1px !important;
 }
 
+/* The theme toggle's sun icon is hard-coded yellow in xedonium: black in the light theme. */
+html:not([data-theme='dark']) svg.text-yellow-600 { color: #000 !important; }
+
 /* Dark theme tinted navy to match the logo. */
 html[data-theme='dark'] {
   --color-app-bg: 10 16 22;

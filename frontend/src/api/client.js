@@ -172,6 +172,7 @@ const cpath = (c, suffix = '') => `/containers/${encodeURIComponent(c.name)}${su
 export const api = {
   // Health
   health:           ()           => request('GET',    '/health'),
+  about:            ()           => request('GET',    '/about'),
   testEmail:        ()           => request('POST',   '/email/test'),
 
   // Containers

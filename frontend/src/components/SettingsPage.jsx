@@ -24,6 +24,7 @@ import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
 import radarLoader from '../../assets/radar-loader.svg'
 import { setApiKey, settingsApi } from '../api/client'
+import AboutCard from './AboutCard'
 import HostsCard from './HostsCard'
 import RegistriesCard from './RegistriesCard'
 import StatusDot from './StatusDot'
@@ -52,6 +53,7 @@ const TABS = [
   { id: 'registries', title: 'Registries' },
   { id: 'webhooks', title: 'Webhooks' },
   { id: 'server', title: 'Server' },
+  { id: 'about', title: 'About' },
 ]
 
 const SOURCE_LABEL = { saved: 'Saved here', env: 'From env file', default: 'Default' }
@@ -284,12 +286,13 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
     if (id === 'registries') {
       return <RegistriesCard prefill={registryPrefill} notify={notify} onSaved={onCredentialsSaved} containers={containers} />
     }
+    if (id === 'about') return <AboutCard />
     if (id === 'webhooks') return <WebhooksCard notify={notify} containers={containers} />
     return groupCard(GROUPS.find(g => g.id === id))
   }
 
   const tabItems = TABS
-    .filter(t => t.id === 'hosts' || t.id === 'registries' || t.id === 'webhooks' || byGroup[t.id]?.length)
+    .filter(t => t.id === 'hosts' || t.id === 'registries' || t.id === 'webhooks' || t.id === 'about' || byGroup[t.id]?.length)
     .map(t => {
       const { changed, invalid } = groupState(t.id)
       return {

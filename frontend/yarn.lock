@@ -1191,10 +1191,10 @@ vite@^5.2.0:
   optionalDependencies:
     fsevents "~2.3.3"
 
-xedonium@^1.28.2:
-  version "1.28.2"
-  resolved "https://registry.yarnpkg.com/xedonium/-/xedonium-1.28.2.tgz#060d1811612726cb3f3ad0716323c6911511fb6d"
-  integrity sha512-j6FEkEe5X8LKGRcFeewtVbJ37Ao3F4Tff7DAiAPfsnbnDu1p3KcKTD3EiDZ6AxVO5q9eSJmYUUGaNvRYY2RU/g==
+xedonium@^1.32.0:
+  version "1.32.0"
+  resolved "https://registry.yarnpkg.com/xedonium/-/xedonium-1.32.0.tgz#62c0f432cea55149d5ffad9bca1d9cf05cf828ed"
+  integrity sha512-iM8eHC+GPrjPvukGzAhGV06ADffQaqGrgTYAP4ymUvFEUBFIwnQ6crL5JVaKBh1K+fHxSEr4re2qExRl+wJGQw==
 
 yallist@^3.0.2:
   version "3.1.1"
