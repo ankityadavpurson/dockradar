@@ -99,7 +99,8 @@ type Core struct {
 	mu       sync.Mutex
 	scanning bool
 	updating map[string]bool // by host id
-	progress []string
+	progress []ProgressLine
+	lineID   int64                           // last ProgressLine.ID; never reset
 	snaps    map[string][]protocol.Container // by host id
 	snapAt   map[string]time.Time
 	pushed   map[string]bool // hosts whose agent pushes changes (no polling needed)
@@ -652,12 +653,21 @@ func (c *Core) StreamLogs(ctx context.Context, name, hostID string, tail int, fo
 
 // ── progress & busy flags ───────────────────────────────────────────────────
 
+// ProgressLine is one line of the scan/update log. IDs keep growing across
+// scans, so a client can tell lines apart when old ones are dropped.
+type ProgressLine struct {
+	ID      int64     `json:"id"`
+	Time    time.Time `json:"time"`
+	Message string    `json:"message"`
+}
+
 func (c *Core) say(msg string) {
 	msg = redact.String(msg)
 	c.mu.Lock()
-	c.progress = append(c.progress, msg)
+	c.lineID++
+	c.progress = append(c.progress, ProgressLine{ID: c.lineID, Time: time.Now().UTC(), Message: msg})
 	if len(c.progress) > 1000 {
-		c.progress = append([]string(nil), c.progress[len(c.progress)-500:]...)
+		c.progress = append([]ProgressLine(nil), c.progress[len(c.progress)-500:]...)
 	}
 	c.mu.Unlock()
 }
@@ -730,13 +740,14 @@ type ScanStatus struct {
 	Updating       bool                  `json:"updating"`
 	ContainerCount int                   `json:"container_count"`
 	OutdatedCount  int                   `json:"outdated_count"`
-	Progress       []string              `json:"progress"`
+	Progress       []string              `json:"progress"` // the last 50 messages
+	Log            []ProgressLine        `json:"log"`      // every line kept, with its time
 	NextScan       *string               `json:"next_scan"`
 	LastScan       *string               `json:"last_scan"`
 	Hosts          map[string]HostStatus `json:"hosts"`
 }
 
-// Status reports scan/update state and the last 50 progress lines.
+// Status reports scan/update state and the progress log.
 func (c *Core) Status() ScanStatus {
 	all := c.all()
 	outdated := 0
@@ -754,7 +765,11 @@ func (c *Core) Status() ScanStatus {
 	if len(p) > 50 {
 		p = p[len(p)-50:]
 	}
-	st.Progress = append([]string{}, p...)
+	st.Log = append([]ProgressLine{}, c.progress...)
+	st.Progress = make([]string, 0, len(p))
+	for _, l := range p {
+		st.Progress = append(st.Progress, l.Message)
+	}
 	for _, h := range hosts {
 		st.Hosts[h.ID] = HostStatus{Online: h.Online, Scanning: c.scanning && h.Online, Updating: c.updating[h.ID]}
 		st.Updating = st.Updating || c.updating[h.ID]

@@ -7,7 +7,7 @@ import { api, composeApi, CONNECTION_EVENT, containerKey, hostsApi, registriesAp
  */
 export function useContainers() {
   const [containers, setContainers]   = useState([])
-  const [scanStatus, setScanStatus]   = useState(null)   // { scanning, updating, progress, ... }
+  const [scanStatus, setScanStatus]   = useState(null)   // { scanning, updating, log, ... }
   const [health, setHealth]           = useState(null)
   // Why API calls aren't reaching DockRadar (a CONNECTION_PROBLEMS key), or null.
   const [connectionProblem, setConnectionProblem] = useState(null)
@@ -28,6 +28,8 @@ export function useContainers() {
   // open it - a scan detected on page load (e.g. the startup scan) does not.
   const [logVisible, setLogVisible] = useState(false)
   const pollRef                        = useRef(null)
+  // True while a single-container update request is waiting for its answer.
+  const updateRequestRef               = useRef(false)
   // Health refreshes in flight: the 30 s timer skips a tick while one is
   // still waiting, so a slow network doesn't pile up requests.
   const healthInFlightRef              = useRef(0)
@@ -106,14 +108,19 @@ export function useContainers() {
   // ── Poll scan status while busy ───────────────────────────────────────────
   const startPolling = useCallback(() => {
     if (pollRef.current) return
+    let timer = null
     let inFlight = false   // skip ticks while the last status call is still waiting
     const tick = async () => {
       if (inFlight) return
       inFlight = true
       try {
         const s = await api.scanStatus()
+        if (pollRef.current !== timer) return   // polling stopped meanwhile: a late answer would undo the final state
+        const idle = !s.scanning && !s.updating
+        // The hub may not have picked up the update yet: keep polling.
+        if (idle && updateRequestRef.current) return
         setScanStatus(s)
-        if (!s.scanning && !s.updating) {
+        if (idle) {
           clearInterval(pollRef.current)
           pollRef.current = null
           await fetchContainers()
@@ -124,8 +131,9 @@ export function useContainers() {
         inFlight = false
       }
     }
+    timer = setInterval(tick, 1500)
+    pollRef.current = timer
     tick()
-    pollRef.current = setInterval(tick, 1500)
   }, [fetchContainers, fetchHealth])
 
   // ── Initial load ──────────────────────────────────────────────────────────
@@ -173,9 +181,10 @@ export function useContainers() {
   const updateOne = useCallback(async (c) => {
     const { name } = c
     setLoading(true)
-    setScanStatus({ scanning: false, updating: true, progress: [] })
+    setScanStatus({ scanning: false, updating: true, log: [] })
     setLogVisible(true)
     setUpdatingKeys(new Set([containerKey(c)]))
+    updateRequestRef.current = true
     startPolling()
     try {
       notify(`Updating ${name}…`, 'info')
@@ -189,6 +198,7 @@ export function useContainers() {
     } catch (e) {
       notify(e.message, 'error')
     } finally {
+      updateRequestRef.current = false
       if (pollRef.current) {
         clearInterval(pollRef.current)
         pollRef.current = null
@@ -208,7 +218,7 @@ export function useContainers() {
     try {
       await api.updateSelected(targets.map(c => c.id))
       notify(`Updating ${targets.length} container(s)…`, 'info')
-      setScanStatus({ scanning: false, updating: true, progress: [] })
+      setScanStatus({ scanning: false, updating: true, log: [] })
       setLogVisible(true)
       setUpdatingKeys(new Set(targets.map(containerKey)))
       setSelected(new Set())
@@ -227,7 +237,7 @@ export function useContainers() {
         return
       }
       notify(`Updating ${res.containers.length} container(s)…`, 'info')
-      setScanStatus({ scanning: false, updating: true, progress: [] })
+      setScanStatus({ scanning: false, updating: true, log: [] })
       setLogVisible(true)
       // The answer lists names; mark the outdated containers carrying them.
       const names = new Set(res.containers)
@@ -244,7 +254,7 @@ export function useContainers() {
   const composeUpdateOne = useCallback(async (c) => {
     try {
       notify(`Starting compose update for ${c.name}…`, 'info')
-      setScanStatus({ scanning: false, updating: true, progress: [] })
+      setScanStatus({ scanning: false, updating: true, log: [] })
       setLogVisible(true)
       setUpdatingKeys(new Set([containerKey(c)]))
       await composeApi.updateViaCompose(c)

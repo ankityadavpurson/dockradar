@@ -333,13 +333,15 @@ func (e *Engine) StreamLogs(ctx context.Context, id string, tail int, follow boo
 		}
 	}
 
-	var lineBuf bytes.Buffer
 	if multiplexed {
+		// One buffer per stream: stdout and stderr frames interleave, and a
+		// frame may end mid-line.
+		var lineBufs [3]bytes.Buffer
 		var hdr [8]byte
 		for {
 			if _, err := io.ReadFull(br, hdr[:]); err != nil {
-				if lineBuf.Len() > 0 && onLine != nil {
-					if s := strings.TrimRight(lineBuf.String(), "\r\n"); s != "" {
+				for i := range lineBufs {
+					if s := strings.TrimRight(lineBufs[i].String(), "\r\n"); s != "" && onLine != nil {
 						onLine(s)
 					}
 				}
@@ -362,7 +364,7 @@ func (e *Engine) StreamLogs(ctx context.Context, id string, tail int, follow boo
 				}
 				return err
 			}
-			emitLines(&lineBuf, frame)
+			emitLines(&lineBufs[min(int(hdr[0]), 2)], frame)
 		}
 	}
 

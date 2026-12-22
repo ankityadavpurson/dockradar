@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Button from 'xedonium/Button'
 import Flex from 'xedonium/Flex'
-import LogViewer from 'xedonium/LogViewer'
 import Stack from 'xedonium/Stack'
 import ToggleButton from 'xedonium/ToggleButton'
 import ToggleButtonGroup from 'xedonium/ToggleButtonGroup'
@@ -10,10 +9,14 @@ import MaximizeIcon from 'xedonium/icons/Maximize'
 import MinimizeIcon from 'xedonium/icons/Minimize'
 import TerminalIcon from 'xedonium/icons/Terminal'
 import { api } from '../api/client'
+import { BTN, BTN_SM, ICON } from './compact'
+import CompactLogViewer from './CompactLogViewer'
+import { containerEntry } from './logLines'
 import StatusDot from './StatusDot'
 
 const MAX_LINES = 2000
-const TIMESTAMPS_KEY = 'dockradar.logs.showTimestamps'
+const TAIL = 200
+const FLUSH_MS = 100
 
 const REFRESH_MODES = [
   { value: 'live', label: 'Live' },
@@ -23,27 +26,6 @@ const REFRESH_MODES = [
   { value: '60000', label: '1m' },
   { value: '300000', label: '5m' },
 ]
-
-const TS_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\s+(.*)$/
-
-function parseLine(raw, id) {
-  let timestamp
-  let message = raw
-  const m = TS_RE.exec(raw)
-  if (m) {
-    timestamp = m[1]
-    message = m[2]
-  }
-  return { id, timestamp, message, level: levelOf(message) }
-}
-
-function levelOf(msg) {
-  const lower = msg.toLowerCase()
-  if (/\b(err|error|fatal|panic|exception)\b/.test(lower)) return 'error'
-  if (/\b(warn|warning)\b/.test(lower)) return 'warn'
-  if (/\b(debug|trace)\b/.test(lower)) return 'debug'
-  return 'info'
-}
 
 /**
  * Slide-over drawer showing container stdout/stderr logs via WebSocket (Live)
@@ -56,57 +38,92 @@ export default function ContainerLogsDrawer({ container, hostName, onClose }) {
   const [paused, setPaused] = useState(false)
   const [error, setError] = useState(null)
   const [fullscreen, setFullscreen] = useState(false)
-  const [showTimestamps, setShowTimestamps] = useState(
-    () => localStorage.getItem(TIMESTAMPS_KEY) !== 'false',
-  )
   const nextIdRef = useRef(1)
   const socketRef = useRef(null)
   const timerRef = useRef(null)
+  const pendingRef = useRef([])        // live lines waiting for the next flush
+  const flushTimerRef = useRef(null)
+  const runRef = useRef(0)             // grows whenever the source changes: late answers are ignored
+  const pollRunRef = useRef(null)      // the run whose poll is still waiting
+  const lastTimeRef = useRef('')       // time of the newest line received
+  const clearedTimeRef = useRef('')    // "Clear" hides everything up to this time
+
+  // Docker's times are fixed-width UTC, so they compare as text.
+  const accept = useCallback((entry) => {
+    if (!entry.timestamp) return true
+    if (entry.timestamp > lastTimeRef.current) lastTimeRef.current = entry.timestamp
+    return entry.timestamp > clearedTimeRef.current
+  }, [])
+
+  const flush = useCallback(() => {
+    clearTimeout(flushTimerRef.current)
+    flushTimerRef.current = null
+    const lines = pendingRef.current
+    if (lines.length === 0) return
+    pendingRef.current = []
+    setLogs(prev => [...prev, ...lines].slice(-MAX_LINES))
+  }, [])
 
   const stopTransport = useCallback(() => {
+    runRef.current++
     socketRef.current?.close()
     socketRef.current = null
-    if (timerRef.current) {
-      clearInterval(timerRef.current)
-      timerRef.current = null
-    }
-  }, [])
+    clearInterval(timerRef.current)
+    timerRef.current = null
+    flush()
+  }, [flush])
 
   const startLive = useCallback(() => {
     if (!container) return
     stopTransport()
+    const run = runRef.current
+    const current = fn => (...args) => { if (runRef.current === run) fn(...args) }
     setActive(true)
     setError(null)
     setLogs([])
     nextIdRef.current = 1
 
     socketRef.current = api.openLogsSocket(container, {
-      tail: 200,
-      onOpen: () => setActive(true),
-      onLine: (line) => {
-        const entry = parseLine(line, nextIdRef.current++)
-        setLogs(prev => (prev.length >= MAX_LINES ? [...prev.slice(-(MAX_LINES - 1)), entry] : [...prev, entry]))
-      },
-      onError: (msg) => {
+      tail: TAIL,
+      // Lines are added in batches: a busy container sends hundreds a second,
+      // and rendering the list for each one freezes the page.
+      onLine: current((line) => {
+        const entry = containerEntry(line, nextIdRef.current++)
+        if (!accept(entry)) return
+        pendingRef.current.push(entry)
+        if (pendingRef.current.length > MAX_LINES) pendingRef.current.shift()
+        flushTimerRef.current ??= setTimeout(flush, FLUSH_MS)
+      }),
+      onError: current((msg) => {
         setError(msg)
         setActive(false)
-      },
-      onDone: () => {
-        setActive(false)
-      },
+      }),
+      onDone: current(() => setActive(false)),
     })
-  }, [container, stopTransport])
+  }, [container, stopTransport, accept, flush])
 
   const pollOnce = useCallback(async () => {
-    if (!container) return
+    const run = runRef.current
+    if (!container || pollRunRef.current === run) return
+    pollRunRef.current = run
     try {
-      const res = await api.fetchLogs(container, { tail: 200 })
-      const lines = res?.lines ?? []
+      const res = await api.fetchLogs(container, { tail: TAIL })
+      if (runRef.current !== run) return
       setError(null)
-      setLogs(lines.map((line, i) => parseLine(line, i + 1)))
+      setLogs((res?.lines ?? []).map((line, i) => containerEntry(line, i + 1)).filter(accept))
     } catch (err) {
-      setError(err?.message || 'Failed to fetch logs')
+      if (runRef.current === run) setError(err?.message || 'Failed to fetch logs')
+    } finally {
+      if (pollRunRef.current === run) pollRunRef.current = null
     }
+  }, [container, accept])
+
+  // Another container: nothing of the previous one stays.
+  useEffect(() => {
+    setLogs([])
+    setError(null)
+    lastTimeRef.current = ''
+    clearedTimeRef.current = ''
   }, [container])
 
   useEffect(() => {
@@ -143,12 +160,11 @@ export default function ContainerLogsDrawer({ container, hostName, onClose }) {
     setPaused(p => !p)
   }
 
-  const toggleTimestamps = (next) => {
-    setShowTimestamps(next)
-    localStorage.setItem(TIMESTAMPS_KEY, String(next))
+  const clear = () => {
+    clearedTimeRef.current = lastTimeRef.current
+    pendingRef.current = []
+    setLogs([])
   }
-
-  const visibleLogs = showTimestamps ? logs : logs.map(({ timestamp, ...rest }) => rest)
 
   return (
     <Stack gap={0}
@@ -158,7 +174,7 @@ export default function ContainerLogsDrawer({ container, hostName, onClose }) {
       }`}
     >
       <Stack gap={0} className="h-full overflow-hidden">
-        <Flex align="center" justify="between" gap={2} className="border-b border-app-border px-5 py-3">
+        <Flex align="center" justify="between" gap={2} className="border-b border-app-border px-3 py-2">
           <Flex align="center" gap={2} className="min-w-0 text-app-text">
             <TerminalIcon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-emerald-500' : 'text-app-muted'}`} />
             <span className="truncate text-sm font-semibold uppercase tracking-widest">
@@ -190,7 +206,7 @@ export default function ContainerLogsDrawer({ container, hostName, onClose }) {
               ))}
             </ToggleButtonGroup>
 
-            <Button variant="secondary" onClick={onClose} aria-label="Close live log">
+            <Button variant="secondary" onClick={onClose} className={BTN_SM} aria-label="Close live log">
               <CloseIcon className="h-4 w-4 shrink-0" />
             </Button>
           </Flex>
@@ -202,49 +218,35 @@ export default function ContainerLogsDrawer({ container, hostName, onClose }) {
           </Stack>
         )}
 
-        <LogViewer
-          logs={visibleLogs}
-          toolbarEnd={
-            <ToggleButton
-              selected={showTimestamps}
-              onChange={toggleTimestamps}
-              aria-label="Show timestamps"
-              className="!h-7 !px-2 !py-0 text-xs"
-            >
-              Timestamps
-            </ToggleButton>
-          }
+        <CompactLogViewer
+          logs={logs}
           label={`Live log for ${container.name}`}
           emptyText={active ? 'Waiting for log output…' : 'No log output'}
-          fullScreenButton={false}
-          onClear={() => setLogs([])}
-          fontSize={12}
-          height="100%"
-          className="m-2 min-h-0 flex-1 [&>div:first-child]:p-2 [&>div:first-child_button]:!h-7 [&>div:first-child_button]:!py-0 [&>div:first-child_input]:!h-7 [&>div:first-child_input]:!py-1 [&>div:last-child]:flex-1 [&_ul>li]:!border-t-0 [&_ul>li]:!py-0.5"
+          onClear={clear}
         />
 
-        <Flex align="center" justify="between" gap={3} className="border-t border-app-border px-5 py-3">
+        <Flex align="center" justify="between" gap={2} className="border-t border-app-border px-3 py-2">
           <Flex align="center" gap={2}>
-            <Button variant="secondary" onClick={togglePause}>
+            <Button variant="secondary" onClick={togglePause} className={BTN}>
               {paused ? 'Resume' : 'Pause'}
             </Button>
             {mode !== 'live' && (
-              <Button variant="secondary" onClick={pollOnce}>
+              <Button variant="secondary" onClick={pollOnce} className={BTN}>
                 Refresh
               </Button>
             )}
             {mode === 'live' && !active && !paused && (
-              <Button variant="secondary" onClick={startLive}>
+              <Button variant="secondary" onClick={startLive} className={BTN}>
                 Reconnect
               </Button>
             )}
           </Flex>
           <Flex align="center" gap={2}>
-            <Button variant="secondary" onClick={() => setFullscreen(f => !f)} aria-pressed={fullscreen}>
-              {fullscreen ? <MinimizeIcon className="h-3.5 w-3.5 shrink-0" /> : <MaximizeIcon className="h-3.5 w-3.5 shrink-0" />}
+            <Button variant="secondary" onClick={() => setFullscreen(f => !f)} className={BTN} aria-pressed={fullscreen}>
+              {fullscreen ? <MinimizeIcon className={ICON} /> : <MaximizeIcon className={ICON} />}
               {fullscreen ? 'Exit full screen' : 'Full screen'}
             </Button>
-            <Button onClick={onClose}>Close</Button>
+            <Button onClick={onClose} className={BTN}>Close</Button>
           </Flex>
         </Flex>
       </Stack>

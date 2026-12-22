@@ -24,8 +24,21 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   palette, dark variant for mail clients that support it) and no longer list
   the image digest.
 - Upgraded xedonium to 1.32.0.
+- The container logs and the progress log use compact rows and share a
+  **Timestamps** toggle, off by default. API: `GET /api/scan/status` has a new
+  `log` list with the time and id of every line; `progress` is unchanged.
 - The theme toggle's sun icon is black in the light theme.
 - Every loading indicator uses the radar scanner instead of xedonium's fan or ring.
+
+### Fixed
+- Container logs: indentation is kept, terminal colour codes and redrawn
+  progress bars no longer show as garbage, and a level the line states itself
+  wins over words in its text. Busy containers no longer slow the page down.
+  "Clear" also works in the timed refresh modes, and switching mode or
+  container can't show late lines from the previous one.
+- Lines written to stdout and stderr at the same time are no longer mixed.
+- Progress log: keeps up to 1000 lines instead of the last 50, stays closed
+  when closed during a run, and follows a single update that starts slowly.
 
 ## [14.4.0] - 2026-12-11
 
