@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import Badge from 'xedonium/Badge'
 import BoxIcon from 'xedonium/icons/Box'
 import DataGrid from 'xedonium/DataGrid'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import ShieldCheckIcon from 'xedonium/icons/ShieldCheck'
 import TagIcon from 'xedonium/icons/Tag'
 import TextLink from 'xedonium/TextLink'
@@ -222,7 +222,7 @@ export function StatusPill({ status, errorMessage, onShowError }) {
 export function CheckingPill({ label = 'Scanning…' }) {
   return (
     <Pill color="secondary">
-      <Loader variant="spinner" size='sm' label="Checking this image against its registry" />
+      <AppLoader variant="spinner" size='sm' label="Checking this image against its registry" />
       {label}
     </Pill>
   )
@@ -232,7 +232,7 @@ export function CheckingPill({ label = 'Scanning…' }) {
 export function UpdatingPill() {
   return (
     <Pill color="warning">
-      <Loader variant="spinner" size='sm' label="Pulling the new image and recreating the container" />
+      <AppLoader variant="spinner" size='sm' label="Pulling the new image and recreating the container" />
       Updating…
     </Pill>
   )

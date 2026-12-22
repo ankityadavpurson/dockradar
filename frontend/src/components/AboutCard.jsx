@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import Alert from 'xedonium/Alert'
 import BodyText from 'xedonium/BodyText'
 import Card from 'xedonium/Card'
+import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
 import HelperText from 'xedonium/HelperText'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import Stack from 'xedonium/Stack'
-import TextLink from 'xedonium/TextLink'
 import { api, hostsApi } from '../api/client'
 import StatusDot from './StatusDot'
 
@@ -22,7 +22,7 @@ function duration(seconds) {
 function Row({ label, children }) {
   if (children === null || children === undefined || children === '') return null
   return (
-    <Grid cols={1} responsive={false} gap={1} className="px-4 py-2.5 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-6">
+    <Grid cols={1} responsive={false} gap={1} className="px-4 py-2.5 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:items-center md:gap-6">
       <BodyText as="div" className="!text-[13px] font-semibold !text-app-strong">{label}</BodyText>
       <BodyText as="div" className="break-all font-mono !text-[13px] !text-app-strong">{children}</BodyText>
     </Grid>
@@ -57,7 +57,7 @@ export default function AboutCard() {
   }, [])
 
   if (error) return <Alert tone="danger">Could not load the About details: {error}</Alert>
-  if (!about) return <Loader />
+  if (!about) return <AppLoader variant="inline" label="Loading about details…" className="px-4 py-3" />
 
   const local = hosts.find(h => h.is_local)
   const agents = hosts.filter(h => !h.is_local)
@@ -68,10 +68,6 @@ export default function AboutCard() {
         <Row label="Version">{about.version === 'dev' ? 'dev (not a release build)' : `v${about.version}`}</Row>
         <Row label="Commit">{about.commit}</Row>
         <Row label="Running for">{duration(up)} (since {new Date(about.started_at).toLocaleString()})</Row>
-        <Row label="License">{about.license}</Row>
-        <Row label="Source">
-          <TextLink href={about.repository} target="_blank" rel="noreferrer noopener">{about.repository}</TextLink>
-        </Row>
       </Section>
 
       <Section title="Runtime">
@@ -85,9 +81,14 @@ export default function AboutCard() {
       {agents.length > 0 && (
         <Section title="Connected hosts">
           {agents.map(h => (
-            <Row key={h.id} label={<>{h.name} <StatusDot color={h.online ? 'success' : 'danger'} title={h.online ? 'Online' : 'Offline'} /></>}>
+            <Row key={h.id} label={<Flex align="center" gap={2}><span>{h.name}</span><StatusDot color={h.online ? 'success' : 'danger'} title={h.online ? 'Online' : 'Offline'} /></Flex>}>
               <Stack gap={0}>
                 <span>{h.agent_version ? `agent v${h.agent_version}` : 'agent version unknown'}</span>
+                {h.agent_started_at && (
+                  <span className="text-app-muted">
+                    Running for {duration((Date.now() - new Date(h.agent_started_at).getTime()) / 1000)}
+                  </span>
+                )}
                 <span className="text-app-muted">
                   {[h.docker_version && `Docker ${h.docker_version}`, h.os_arch, !h.online && 'offline (last known)']
                     .filter(Boolean).join(' · ')}

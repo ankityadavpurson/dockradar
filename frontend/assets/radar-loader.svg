@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="DockRadar scanning">
   <defs>
     <filter id="g" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-    <radialGradient id="bg"><stop offset="0" stop-color="#0c1a147e"/><stop offset="1" stop-color="#08110d7d"/></radialGradient>
+    <radialGradient id="bg"><stop offset="0" stop-color="#0c1a14"/><stop offset="1" stop-color="#08110d"/></radialGradient>
     <clipPath id="disc"><circle cx="60" cy="60" r="56"/></clipPath>
   </defs>
   <circle cx="60" cy="60" r="56" fill="url(#bg)"/>

@@ -3,7 +3,7 @@ import Alert from 'xedonium/Alert'
 import Button from 'xedonium/Button'
 import Card from 'xedonium/Card'
 import CodeDisplay from 'xedonium/CodeDisplay'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import TextArea from 'xedonium/TextArea'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
@@ -91,7 +91,7 @@ const ComposeUpdateDialog = ({ container, onConfirm, onCancel }) => {
 
   return (
     <Modal title={title} onClose={onCancel} size="lg" footer={footer} ariaLabel={`Compose update ${container.name}`}>
-      {loading && <Loader variant="inline" label="Preparing the compose file changes…" className="justify-center py-6" />}
+      {loading && <AppLoader variant="inline" label="Preparing the compose file changes…" className="justify-center py-6" />}
 
       {error && <Alert tone="danger"><span className="break-words">{error}</span></Alert>}
 

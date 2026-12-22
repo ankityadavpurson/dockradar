@@ -12,8 +12,10 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - **Settings → About.** Shows the hub version, commit and uptime, platform, Go
   and agent protocol versions, the Docker Engine and Compose CLI on the hub's
-  host, the version and status of each connected agent host, and the xedonium
-  and React versions the page uses. API: `GET /api/about`.
+  host, the version, status and uptime of each connected agent host, and the
+  xedonium and React versions the page uses. API: `GET /api/about`; agents now
+  report their start time (`agent_started_at` in `GET /api/hosts`), so uptime
+  shows once an agent is updated.
 - User feedback and automatic reconnection when the connection to the hub is
   lost.
 
@@ -23,6 +25,7 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the image digest.
 - Upgraded xedonium to 1.32.0.
 - The theme toggle's sun icon is black in the light theme.
+- Every loading indicator uses the radar scanner instead of xedonium's fan or ring.
 
 ## [14.4.0] - 2026-12-11
 

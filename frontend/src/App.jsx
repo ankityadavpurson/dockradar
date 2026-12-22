@@ -6,7 +6,6 @@ import KeyIcon from 'xedonium/icons/Key'
 import Container from 'xedonium/Container'
 import Flex from 'xedonium/Flex'
 import Stack from 'xedonium/Stack'
-import radarLoader from '../assets/radar-loader.svg'
 import { AUTH_REQUIRED_EVENT, CONNECTION_PROBLEMS, composeServiceOf, composeUsable, containerKey } from './api/client'
 import ConfirmDialog from './components/ConfirmDialog'
 import AutoUpdateDialog from './components/AutoUpdateDialog'
@@ -21,7 +20,7 @@ import StatusLegend from './components/StatusLegend'
 import Toast from './components/Toast'
 import Toolbar from './components/Toolbar'
 import { useContainers } from './hooks/useContainers'
-import Loader from 'xedonium/Loader'
+import AppLoader from './components/AppLoader'
 import HelperText from 'xedonium/HelperText'
 
 // Screens and dialogs that aren't on the first paint load as separate chunks,
@@ -32,7 +31,7 @@ import HelperText from 'xedonium/HelperText'
 function Opening({ what }) {
   return (
     <Stack gap={0} className="pointer-events-none fixed inset-x-0 bottom-6 z-[70] items-center">
-      <Loader variant="inline" label={`Opening ${what}…`}
+      <AppLoader variant="inline" label={`Opening ${what}…`}
         className="border border-app-border bg-app-card px-4 py-2 shadow-lg" />
     </Stack>
   )
@@ -221,7 +220,7 @@ const App = () => {
   if (initialLoading) {
     return (
       <Stack align="center" justify="center" gap={4} className="min-h-screen text-sm text-app-muted">
-        <Loader variant="stacked" icon={radarLoader} iconMotion="none" label="Connecting to DockRadar…"
+        <AppLoader variant="stacked" label="Connecting to DockRadar…"
           className="[&_img]:!h-28 [&_img]:!w-28" />
       </Stack>
     )
@@ -273,7 +272,7 @@ const App = () => {
         <Container as="main" maxWidth="max-w-[1400px]" className="pt-4 md:pt-6">
           <Suspense fallback={
             <Stack align="center" justify="center" className="py-16">
-              <Loader variant="inline" label="Loading settings…" />
+              <AppLoader variant="inline" label="Loading settings…" />
             </Stack>
           }>
             <SettingsPage
@@ -293,7 +292,7 @@ const App = () => {
         <Container as="main" maxWidth="max-w-[1400px]" className="pt-4 md:pt-6">
           <Suspense fallback={
             <Stack align="center" justify="center" className="py-16">
-              <Loader variant="inline" label="Loading compose stacks…" />
+              <AppLoader variant="inline" label="Loading compose stacks…" />
             </Stack>
           }>
             <ComposePage

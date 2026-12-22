@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ActionMenu from 'xedonium/ActionMenu'
 import Alert from 'xedonium/Alert'
 import Badge from 'xedonium/Badge'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import BodyText from 'xedonium/BodyText'
 import Button from 'xedonium/Button'
 import Card from 'xedonium/Card'
@@ -184,7 +184,7 @@ export default function HostsCard({ notify, onChanged }) {
           )}
 
           {hosts === null && !loadError && (
-            <Loader variant="inline" label="Loading hosts…" className="px-4 py-3" />
+            <AppLoader variant="inline" label="Loading hosts…" className="px-4 py-3" />
           )}
 
           {hosts?.length === 0 && adding === null && (

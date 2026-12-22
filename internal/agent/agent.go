@@ -49,13 +49,15 @@ func New(dockerHost, dataDir string, readOnly bool, log *slog.Logger) (*Executor
 	}, nil
 }
 
+var startedAt = time.Now()
+
 // Info describes the agent and its Docker daemon.
 func (x *Executor) Info(ctx context.Context) protocol.AgentInfo {
 	host, _ := os.Hostname()
 	info := protocol.AgentInfo{
 		AgentVersion: version.Version, ProtocolVersion: protocol.Version, Hostname: host,
 		OSArch: runtime.GOOS + "/" + runtime.GOARCH, DockerHost: x.Engine.Host(),
-		ComposeCLI: x.Compose.Available(), ReadOnly: x.ReadOnly,
+		ComposeCLI: x.Compose.Available(), ReadOnly: x.ReadOnly, StartedAt: startedAt.UTC(),
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

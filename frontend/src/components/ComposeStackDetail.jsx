@@ -10,7 +10,7 @@ import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
 import HelperText from 'xedonium/HelperText'
 import Label from 'xedonium/Label'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import Select from 'xedonium/Select'
 import Stack from 'xedonium/Stack'
 import AlertTriangleIcon from 'xedonium/icons/AlertTriangle'
@@ -298,7 +298,7 @@ export default function ComposeStackDetail({ file, hosts, containers, labels, on
 
       <Section title="Services">
           {!links ? (
-            <Loader variant="inline" label="Loading containers…" className="py-2" />
+            <AppLoader variant="inline" label="Loading containers…" className="py-2" />
           ) : (
             <Stack gap={3}>
               {links.services.map(svc => (

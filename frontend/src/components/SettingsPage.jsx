@@ -22,7 +22,6 @@ import useLeaveWarning from 'xedonium/hooks/useLeaveWarning'
 import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
 import Stack from 'xedonium/Stack'
-import radarLoader from '../../assets/radar-loader.svg'
 import { setApiKey, settingsApi } from '../api/client'
 import AboutCard from './AboutCard'
 import HostsCard from './HostsCard'
@@ -31,7 +30,7 @@ import StatusDot from './StatusDot'
 import WebhooksCard from './WebhooksCard'
 import { BTN, BTN_SM, ICON, INPUT } from './compact'
 import BodyText from 'xedonium/BodyText'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 
 const GROUPS = [
   { id: 'scanning', title: 'Scanning',
@@ -227,7 +226,7 @@ export default function SettingsPage({ onBack, onSaved, onTestEmail, notify, onD
             <Button variant="secondary" onClick={load} className={BTN}>Try again</Button>
           </>
         ) : (
-          <Loader variant="stacked" icon={radarLoader} iconMotion="none" label="Loading settings…"
+          <AppLoader variant="stacked" label="Loading settings…"
             className="[&_img]:!h-16 [&_img]:!w-16" />
         )}
       </Stack>
