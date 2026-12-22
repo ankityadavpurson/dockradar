@@ -401,6 +401,19 @@ func TestScanFlow(t *testing.T) {
 		prog[len(prog)-1] != "✅ Scan complete - 3 containers, 2 update(s) available." || len(prog) != 6 {
 		t.Fatalf("progress = %q", prog)
 	}
+	// The log carries the same lines with a time and a growing ID.
+	lines := st["log"].([]any)
+	if len(lines) != len(prog) {
+		t.Fatalf("log has %d lines, progress %d", len(lines), len(prog))
+	}
+	lastID := 0.0
+	for i, l := range lines {
+		m := l.(map[string]any)
+		if _, err := time.Parse(time.RFC3339Nano, m["time"].(string)); err != nil || m["message"] != prog[i] || m["id"].(float64) <= lastID {
+			t.Fatalf("log line %d = %v", i, m)
+		}
+		lastID = m["id"].(float64)
+	}
 	if !strings.Contains(fmt.Sprint(prog), "pinned: unknown") || !strings.Contains(fmt.Sprint(prog), "web: update available") {
 		t.Fatalf("per-container lines missing: %q", prog)
 	}

@@ -9,20 +9,39 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- The container logs and the progress log use compact rows and share a
+  **Timestamps** toggle, off by default. API: `GET /api/scan/status` has a new
+  `log` list with the time and id of every line; `progress` is unchanged.
+- The progress log panel is as wide as the container logs (680 px).
+
+### Fixed
+- Container logs: indentation is kept, terminal colour codes and redrawn
+  progress bars no longer show as garbage, and a level the line states itself
+  wins over words in its text. Busy containers no longer slow the page down.
+  "Clear" also works in the timed refresh modes, and switching mode or
+  container can't show late lines from the previous one.
+- Lines written to stdout and stderr at the same time are no longer mixed.
+- Progress log: keeps up to 1000 lines instead of the last 50, stays closed
+  when closed during a run, and follows a single update that starts slowly.
+
 ## [14.6.0] - 2026-12-22
 
 ### Added
-- unify loading indicators with AppLoader component and enhance AboutCard with agent start time
+- **Settings → About** shows the uptime of each connected agent host. Agents now
+  report their start time (`agent_started_at` in `GET /api/hosts`), so uptime
+  shows once an agent is updated.
+
+### Changed
+- Every loading indicator uses the radar scanner instead of xedonium's fan or ring.
 
 ## [14.5.0] - 2026-12-21
 
 ### Added
 - **Settings → About.** Shows the hub version, commit and uptime, platform, Go
   and agent protocol versions, the Docker Engine and Compose CLI on the hub's
-  host, the version, status and uptime of each connected agent host, and the
-  xedonium and React versions the page uses. API: `GET /api/about`; agents now
-  report their start time (`agent_started_at` in `GET /api/hosts`), so uptime
-  shows once an agent is updated.
+  host, the version and status of each connected agent host, and the xedonium
+  and React versions the page uses. API: `GET /api/about`.
 - User feedback and automatic reconnection when the connection to the hub is
   lost.
 
@@ -32,8 +51,6 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the image digest.
 - Upgraded xedonium to 1.32.0.
 - The theme toggle's sun icon is black in the light theme.
-- Every loading indicator uses the radar scanner instead of xedonium's fan or ring.
-
 
 ## [14.4.0] - 2026-12-11
 

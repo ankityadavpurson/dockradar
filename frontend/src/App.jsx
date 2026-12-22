@@ -416,7 +416,7 @@ const App = () => {
 
         {/* Progress log - only for user-initiated scans/updates, not on load */}
         <ProgressLog
-          messages={scanStatus?.progress ?? []}
+          lines={scanStatus?.log ?? []}
           scanning={scanStatus?.scanning}
           updating={scanStatus?.updating}
           visible={logVisible}
