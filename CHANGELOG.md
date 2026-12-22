@@ -9,6 +9,11 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.6.0] - 2026-12-22
+
+### Added
+- unify loading indicators with AppLoader component and enhance AboutCard with agent start time
+
 ## [14.5.0] - 2026-12-21
 
 ### Added
@@ -507,7 +512,8 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.5.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.6.0...HEAD
+[14.6.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.5.0...v14.6.0
 [14.5.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...v14.5.0
 [14.4.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...v14.4.0
 [14.3.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...v14.3.0
