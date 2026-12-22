@@ -9,6 +9,13 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.6.0] - 2026-12-22
+
+### Added
+- unify loading indicators with AppLoader component and enhance AboutCard with agent start time
+
+## [14.5.0] - 2026-12-21
+
 ### Added
 - **Settings → About.** Shows the hub version, commit and uptime, platform, Go
   and agent protocol versions, the Docker Engine and Compose CLI on the hub's
@@ -29,6 +36,7 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `log` list with the time and id of every line; `progress` is unchanged.
 - The theme toggle's sun icon is black in the light theme.
 - Every loading indicator uses the radar scanner instead of xedonium's fan or ring.
+
 
 ### Fixed
 - Container logs: indentation is kept, terminal colour codes and redrawn
@@ -517,7 +525,9 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.6.0...HEAD
+[14.6.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.5.0...v14.6.0
+[14.5.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...v14.5.0
 [14.4.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...v14.4.0
 [14.3.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.2.0...v14.3.0
 [14.2.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.1.0...v14.2.0
