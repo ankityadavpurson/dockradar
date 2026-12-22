@@ -9,6 +9,8 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [14.7.0] - 2026-12-22
+
 ### Changed
 - The container logs and the progress log use compact rows and share a
   **Timestamps** toggle, off by default. API: `GET /api/scan/status` has a new
@@ -24,6 +26,7 @@ DockRadar uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lines written to stdout and stderr at the same time are no longer mixed.
 - Progress log: keeps up to 1000 lines instead of the last 50, stays closed
   when closed during a run, and follows a single update that starts slowly.
+
 
 ## [14.6.0] - 2026-12-22
 
@@ -529,7 +532,8 @@ see *Upgrading* below.
 
 ---
 
-[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.6.0...HEAD
+[Unreleased]: https://github.com/ankityadavpurson/dockradar/compare/v14.7.0...HEAD
+[14.7.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.6.0...v14.7.0
 [14.6.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.5.0...v14.6.0
 [14.5.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.4.0...v14.5.0
 [14.4.0]: https://github.com/ankityadavpurson/dockradar/compare/v14.3.0...v14.4.0
