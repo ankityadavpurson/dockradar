@@ -15,7 +15,7 @@ import HelperText from 'xedonium/HelperText'
 import InfoIcon from 'xedonium/icons/Info'
 import KeyRoundIcon from 'xedonium/icons/KeyRound'
 import LinkIcon from 'xedonium/icons/Link'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import LockIcon from 'xedonium/icons/Lock'
 import NetworkIcon from 'xedonium/icons/Network'
 import RefreshCwIcon from 'xedonium/icons/RefreshCw'
@@ -400,7 +400,7 @@ export default function ContainerDetailDrawer({
           )}
 
           {!data && !error && (
-            <Loader variant="inline" label="Loading container details…" className="justify-center py-8" />
+            <AppLoader variant="inline" label="Loading container details…" className="justify-center py-8" />
           )}
 
           {data && (

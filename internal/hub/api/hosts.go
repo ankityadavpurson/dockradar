@@ -14,6 +14,11 @@ import (
 )
 
 func hostJSON(h agents.Host) map[string]any {
+	var started *string
+	if h.Online && !h.Info.StartedAt.IsZero() {
+		v := h.Info.StartedAt.UTC().Format(time.RFC3339)
+		started = &v
+	}
 	var seen *string
 	if !h.LastSeen.IsZero() {
 		v := h.LastSeen.UTC().Format(time.RFC3339)
@@ -24,7 +29,7 @@ func hostJSON(h agents.Host) map[string]any {
 		"agent_readonly": h.Info.ReadOnly, "online": h.Online, "last_seen": seen,
 		"created_at": h.CreatedAt.UTC().Format(time.RFC3339), "key_pinned": h.KeyPinned,
 		"agent_version": h.Info.AgentVersion, "docker_version": h.Info.DockerVersion, "os_arch": h.Info.OSArch,
-		"compose_cli": h.Info.ComposeCLI, "docker_connected": h.Online && h.Info.DockerConnected,
+		"agent_started_at": started, "compose_cli": h.Info.ComposeCLI, "docker_connected": h.Online && h.Info.DockerConnected,
 	}
 }
 

@@ -10,7 +10,7 @@ import Flex from 'xedonium/Flex'
 import HelperText from 'xedonium/HelperText'
 import Input from 'xedonium/Input'
 import Label from 'xedonium/Label'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import SearchSelect from 'xedonium/SearchSelect'
 import Stack from 'xedonium/Stack'
 import Tabs from 'xedonium/Tabs'
@@ -178,7 +178,7 @@ export default function WebhooksCard({ notify, containers = [] }) {
           )}
 
           {hooks === null && !loadError && (
-            <Loader variant="inline" label="Loading webhooks…" className="px-4 py-3" />
+            <AppLoader variant="inline" label="Loading webhooks…" className="px-4 py-3" />
           )}
 
           {hooks?.length === 0 && adding === null && (

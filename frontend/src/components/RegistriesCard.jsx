@@ -17,7 +17,7 @@ import Stack from 'xedonium/Stack'
 import { registriesApi, registryHostOf } from '../api/client'
 import { BTN, BTN_SM, INPUT } from './compact'
 import ConfirmDialog from './ConfirmDialog'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import BodyText from 'xedonium/BodyText'
 
 const HINTS = {
@@ -157,7 +157,7 @@ export default function RegistriesCard({ prefill, notify, onSaved, containers = 
           )}
 
           {list === null && !loadError && (
-            <Loader variant="inline" label="Loading saved registries…" className="px-4 py-3" />
+            <AppLoader variant="inline" label="Loading saved registries…" className="px-4 py-3" />
           )}
 
           {list?.length === 0 && !form && (

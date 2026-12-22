@@ -13,7 +13,7 @@ import ListIcon from 'xedonium/icons/List'
 import Flex from 'xedonium/Flex'
 import Grid from 'xedonium/Grid'
 import HelperText from 'xedonium/HelperText'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import PageHeader from 'xedonium/PageHeader'
 import Stack from 'xedonium/Stack'
 import { buildFileLabels, composeApi } from '../api/client'
@@ -193,7 +193,7 @@ export default function ComposePage({ containers, hosts = [], onBack, onChanged,
 
   let main
   if (!loaded) {
-    main = <Loader variant="inline" label="Loading compose stacks…" className="py-6" />
+    main = <AppLoader variant="inline" label="Loading compose stacks…" className="py-6" />
   } else if (editingFile) {
     main = <ComposeFileEditor file={editingFile} onSave={handleEditorSave} onCancel={() => setEditingFile(null)} />
   } else if (selected) {

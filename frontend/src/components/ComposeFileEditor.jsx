@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import Loader from 'xedonium/Loader'
+import AppLoader from './AppLoader'
 import Alert from 'xedonium/Alert'
 import Button from 'xedonium/Button'
 import Card from 'xedonium/Card'
@@ -66,7 +66,7 @@ export default function ComposeFileEditor({ file, onSave, onCancel }) {
       {error && <Alert tone="danger" className="m-3"><span className="break-words">{error}</span></Alert>}
 
       {!loaded && (
-        <Loader variant="inline" label={`Loading ${file.filename}…`} className="justify-center py-8" />
+        <AppLoader variant="inline" label={`Loading ${file.filename}…`} className="justify-center py-8" />
       )}
 
       {loaded && <TextArea

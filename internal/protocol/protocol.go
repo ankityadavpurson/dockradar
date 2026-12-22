@@ -3,6 +3,8 @@
 // in-process local agent and (over WebSocket) by remote agents.
 package protocol
 
+import "time"
+
 // Version is bumped when messages change incompatibly. The hub accepts
 // agents speaking Version and Version-1.
 const Version = 1
@@ -18,6 +20,8 @@ type AgentInfo struct {
 	DockerHost      string `json:"docker_host"` // DOCKER_HOST the agent uses ("" = default socket)
 	ComposeCLI      bool   `json:"compose_cli"`
 	ReadOnly        bool   `json:"readonly"`
+	// StartedAt is when the agent process started (zero from older agents).
+	StartedAt time.Time `json:"started_at,omitzero"`
 }
 
 // ComposeLabels is a container's Docker Compose project, read from the

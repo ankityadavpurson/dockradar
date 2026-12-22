@@ -4,11 +4,11 @@ import Button from 'xedonium/Button'
 import FileUpload from 'xedonium/FileUpload'
 import HelperText from 'xedonium/HelperText'
 import LinkIcon from 'xedonium/icons/Link'
+import AppLoader from './AppLoader'
 import Stack from 'xedonium/Stack'
 import { buildFileLabels, composeApi } from '../api/client'
 import Modal from './Modal'
 import ServicePicker from './ServicePicker'
-import BodyText from 'xedonium/BodyText'
 
 /** The service of a compose file most likely to define container c. */
 function guessService(file, c) {
@@ -121,7 +121,7 @@ export default function ComposeLinkDialog({ container, onLinked, onClose, onOpen
       {uploaded && <Alert tone="success" onClose={() => setUploaded(null)}><span className="break-words">{uploaded}</span></Alert>}
 
       {loading ? (
-        <BodyText as="div" className="py-6 text-center !text-app-muted">Loading compose files…</BodyText>
+        <AppLoader variant="inline" label="Loading compose files…" className="justify-center py-6" />
       ) : (
         <Stack gap={4}>
           {composeFiles.length > 0 && (
